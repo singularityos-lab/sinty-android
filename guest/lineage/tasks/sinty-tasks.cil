@@ -47,3 +47,4 @@
 (allow sinty_tasks input_service (service_manager (find)))
 (allow sinty_tasks uimode_service (service_manager (find)))
 (allow sinty_tasks overlay_service (service_manager (find)))
+(allow sinty_tasks power_service (service_manager (find)))

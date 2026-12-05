@@ -1,0 +1,35 @@
+package sinty.tasks
+
+import binder
+
+fn powerOff() u32 {
+    11
+}
+
+fn powerDescriptor() String {
+    "android.os.IPowerManager"
+}
+
+fn rebootCall() u32 {
+    52
+}
+
+// Has the guest close its apps the way it does before a restart, then
+// restart: the machine has no power switch, and the monitor ends when its
+// guest restarts.
+fn PowerOff(&process binder.Process, &listener Listener) void {
+    match find(&process, &listener, "power") {
+        Ok(power): {
+            var parcel = binder.NewParcel()
+            parcel.InterfaceToken(powerDescriptor())
+            parcel.Bool(false)
+            parcel.String16("sinty-off")
+            parcel.Bool(false)
+            if invoke(&process, &listener, power, rebootCall(), parcel, "reboot") {
+                Log("the guest turns itself off")
+            }
+            discard process.Forget(power)
+        }
+        Err(error): Log("the power service is missing")
+    }
+}

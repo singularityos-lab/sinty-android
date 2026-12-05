@@ -118,6 +118,13 @@ machine described as `android` with libsingularity's `GuestMachine`, wait for
 its heads and then do what was asked. Without such a description they tell the
 user that Android is not installed, and drop the app entries.
 
+Once no Android window, install dialog or recording has been open for five
+minutes, `sinty-windows` asks the guest to turn itself off. `sinty-tasks`
+restarts Android through its power manager, so apps close and the disks are
+unmounted the way a phone does it, and the monitor ends when the guest
+restarts. A guest still running a minute later is stopped. Opening an app
+starts it again.
+
 `sinty-windows --install FILE`, which Android packages open with, reads the
 package's name and icon with `sinty-apk` and asks the user to confirm. The
 monitor copies the package into the partition `sinty_inbox` of a third NVMe

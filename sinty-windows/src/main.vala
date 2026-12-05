@@ -7,6 +7,12 @@ namespace Sinty.Windows {
         private bool recording;
         private Singularity.Remote.GuestMachine? machine;
         private bool starting;
+        private bool stopping;
+        private uint shown;
+        private uint busy;
+        private uint idle_source;
+        private const uint IDLE_SECONDS = 300;
+        private const uint GRACE_SECONDS = 60;
         private GenericArray<string> pending_launches = new GenericArray<string> ();
         private GenericArray<File> pending_installs = new GenericArray<File> ();
 
@@ -67,8 +73,11 @@ namespace Sinty.Windows {
                 run_pending ();
                 return;
             }
-            if (starting) return;
-            if (machine == null) machine = Singularity.Remote.GuestMachine.find ("android");
+            if (starting || stopping) return;
+            if (machine == null) {
+                machine = Singularity.Remote.GuestMachine.find ("android");
+                if (machine != null) machine.stopped.connect (guest_stopped);
+            }
             if (machine == null) {
                 entries.clear ();
                 drop_pending ();
@@ -96,6 +105,32 @@ namespace Sinty.Windows {
             foreach (var name in pending_launches) link.launch (name);
             foreach (var file in pending_installs) open_install (file);
             drop_pending ();
+            consider_idle ();
+        }
+
+        private void guest_stopped (int status) {
+            stopping = false;
+            if (idle_source != 0) {
+                Source.remove (idle_source);
+                idle_source = 0;
+            }
+            if (pending_launches.length > 0 || pending_installs.length > 0) start_guest ();
+        }
+
+        private void consider_idle () {
+            if (idle_source != 0) {
+                Source.remove (idle_source);
+                idle_source = 0;
+            }
+            if (link == null || machine == null || !machine.running || stopping) return;
+            if (shown > 0 || busy > 0 || recording) return;
+            idle_source = Timeout.add_seconds (IDLE_SECONDS, () => {
+                idle_source = 0;
+                if (link == null || shown > 0 || busy > 0 || recording) return Source.REMOVE;
+                stopping = true;
+                machine.shut_down (link, GRACE_SECONDS);
+                return Source.REMOVE;
+            });
         }
 
         private void drop_pending () {
@@ -124,7 +159,14 @@ namespace Sinty.Windows {
                 tell (_("This file cannot be installed"), _("%s is not an Android app.").printf (package_file.get_basename ()));
                 return;
             }
-            new InstallDialog (this, link, described, stream).present ();
+            var dialog = new InstallDialog (this, link, described, stream);
+            busy++;
+            consider_idle ();
+            ((Gtk.Widget) dialog).destroy.connect (() => {
+                busy--;
+                consider_idle ();
+            });
+            dialog.present ();
         }
 
         private static Singularity.Remote.GuestApp? describe (string path) throws Error {
@@ -166,7 +208,16 @@ namespace Sinty.Windows {
 
         private void serve (string path) throws Error {
             link = new Singularity.Remote.GuestLink (path);
-            link.head_opened.connect ((session) => new HeadWindow (this, session).present ());
+            link.head_opened.connect ((session) => {
+                var window = new HeadWindow (this, session);
+                shown++;
+                consider_idle ();
+                ((Gtk.Widget) window).destroy.connect (() => {
+                    shown--;
+                    consider_idle ();
+                });
+                window.present ();
+            });
             link.apps_changed.connect ((apps) => entries.update (apps));
             microphone = new Singularity.Privacy.DeviceAccess (application_id, "microphone");
             microphone.changed.connect ((allowed) => {
@@ -174,11 +225,13 @@ namespace Sinty.Windows {
             });
             link.microphone_wanted.connect ((wanted) => {
                 recording = wanted;
+                consider_idle ();
                 if (wanted) ask_microphone.begin ();
             });
             link.closed.connect ((error) => {
                 if (error != null) warning ("%s", error.message);
                 link = null;
+                consider_idle ();
                 release ();
             });
             try {
