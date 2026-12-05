@@ -1,0 +1,144 @@
+package sinty.tasks
+
+import binder
+import std.format
+
+fn activityManagerDescriptor() String {
+    "android.app.IActivityManager"
+}
+
+fn contentProviderDescriptor() String {
+    "android.content.IContentProvider"
+}
+
+fn getContentProviderExternalCall() u32 {
+    136
+}
+
+fn removeContentProviderExternalCall() u32 {
+    138
+}
+
+fn providerCall() u32 {
+    21
+}
+
+fn settingsToken() u64 {
+    8192
+}
+
+fn systemUid() i32 {
+    1000
+}
+
+fn stringValue() i32 {
+    0
+}
+
+fn integerValue() i32 {
+    1
+}
+
+fn putMethod(table String) String {
+    "PUT_" + table
+}
+
+fn attribution(&parcel binder.Parcel) void {
+    const start = parcel.BeginStructure()
+    parcel.Int32(-1)
+    parcel.Int32(systemUid())
+    parcel.Int32(0)
+    parcel.String16("android")
+    parcel.NullString16()
+    parcel.NullBinder()
+    parcel.Int32(-1)
+    parcel.Int32(0)
+    parcel.EndStructure(start)
+}
+
+fn putParcel(table String, key String, value String) own binder.Parcel {
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken(contentProviderDescriptor())
+    attribution(&parcel)
+    parcel.String16("settings")
+    parcel.String16(putMethod(table))
+    parcel.String16(key)
+    const bundle = parcel.BeginBundle(2)
+    parcel.String16("value")
+    parcel.Int32(stringValue())
+    parcel.String16(value)
+    parcel.String16("_user")
+    parcel.Int32(integerValue())
+    parcel.Int32(0)
+    parcel.EndBundle(bundle)
+    parcel
+}
+
+fn settingsProvider(&process binder.Process, &listener Listener, manager u32) Option<u32> {
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken(activityManagerDescriptor())
+    parcel.String16("settings")
+    parcel.Int32(0)
+    parcel.Local(settingsToken())
+    parcel.String16("sinty-tasks")
+    const reply = process.Call(manager, getContentProviderExternalCall(), parcel, &listener) else error {
+        Log("the settings provider was not given: " + format.I32(error))
+        return .None
+    }
+    var data = reply.Data
+    const exception = data.Int32()
+    const present = data.Int32()
+    const provider = data.ObjectAt(0)
+    var kept Option<u32> = .None
+    if reply.Status == 0 && exception == 0 && present != 0 {
+        match provider.Kind {
+            Remote: {
+                match process.Keep(provider.Handle) {
+                    Ok: {
+                        kept = .Some(provider.Handle)
+                    }
+                    Err(error): {}
+                }
+            }
+            _: {}
+        }
+    }
+    process.Done(reply)
+    match kept {
+        Some(handle): {}
+        None: Log("the settings provider was refused")
+    }
+    kept
+}
+
+fn releaseProvider(&process binder.Process, &listener Listener, manager u32) void {
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken(activityManagerDescriptor())
+    parcel.String16("settings")
+    parcel.Local(settingsToken())
+    parcel.Int32(0)
+    discard invoke(&process, &listener, manager, removeContentProviderExternalCall(), parcel, "removeContentProviderExternal")
+}
+
+fn PutSetting(&process binder.Process, &listener Listener, table String, key String, value String) bool {
+    var manager u32 = 0
+    match awaitService(&process, &listener, "activity") {
+        Some(handle): {
+            manager = handle
+        }
+        None: {
+            return false
+        }
+    }
+    var done = false
+    match settingsProvider(&process, &listener, manager) {
+        Some(provider): {
+            done = invoke(&process, &listener, provider, providerCall(), putParcel(table, key, value), key)
+            discard process.Forget(provider)
+            releaseProvider(&process, &listener, manager)
+        }
+        None: {}
+    }
+    discard process.Forget(manager)
+    done
+}

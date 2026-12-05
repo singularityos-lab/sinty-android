@@ -120,10 +120,8 @@ fn fullscreenHome(&process binder.Process, &listener Listener) bool {
 // acceleration and the lowest speed, whose gain is one. The host's
 // pointer is the one that accelerates; the guest's only follows it.
 fn followHostPointer(&process binder.Process, &listener Listener) bool {
-    const flat = ["put", "system", "mouse_pointer_acceleration_enabled", "0"]
-    const speed = ["put", "system", "pointer_speed", "-7"]
-    const unaccelerated = whenReady(&process, &listener, "settings", flat)
-    const slowest = whenReady(&process, &listener, "settings", speed)
+    const unaccelerated = PutSetting(&process, &listener, "system", "mouse_pointer_acceleration_enabled", "0")
+    const slowest = PutSetting(&process, &listener, "system", "pointer_speed", "-7")
     unaccelerated && slowest
 }
 
@@ -131,10 +129,8 @@ fn followHostPointer(&process binder.Process, &listener Listener) bool {
 // first-run setup and no lock of its own, the host does both.
 fn provision(&process binder.Process, &listener Listener) void {
     const home = fullscreenHome(&process, &listener)
-    const global = ["put", "global", "device_provisioned", "1"]
-    const secure = ["put", "secure", "user_setup_complete", "1"]
-    const provisioned = whenReady(&process, &listener, "settings", global)
-    const completed = whenReady(&process, &listener, "settings", secure)
+    const provisioned = PutSetting(&process, &listener, "global", "device_provisioned", "1")
+    const completed = PutSetting(&process, &listener, "secure", "user_setup_complete", "1")
     const unlocked = disableLockScreen(&process, &listener)
     const dismissed = dismissKeyguard(&process, &listener)
     const following = followHostPointer(&process, &listener)

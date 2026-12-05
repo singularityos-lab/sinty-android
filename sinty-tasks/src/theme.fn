@@ -42,9 +42,8 @@ fn themeKey(color u32, dark bool) u32 {
 fn ApplyTheme(&process binder.Process, &listener Listener, color u32, dark bool) void {
     const key = themeKey(color, dark)
     if listener.theme == key return
-    const palette = ["put", "secure", "theme_customization_overlay_packages", paletteSetting(color)]
     const night = ["night", "yes" if dark else "no"]
-    const painted = whenReady(&process, &listener, "settings", palette)
+    const painted = PutSetting(&process, &listener, "secure", "theme_customization_overlay_packages", paletteSetting(color))
     const shaded = whenReady(&process, &listener, "uimode", night)
     if painted && shaded {
         listener.theme = key
