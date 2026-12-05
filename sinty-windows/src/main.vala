@@ -5,6 +5,10 @@ namespace Sinty.Windows {
         private AppEntries entries = new AppEntries ();
         private Singularity.Privacy.DeviceAccess microphone;
         private bool recording;
+        private Singularity.Remote.GuestMachine? machine;
+        private bool starting;
+        private GenericArray<string> pending_launches = new GenericArray<string> ();
+        private GenericArray<File> pending_installs = new GenericArray<File> ();
 
         public App () {
             base ("dev.sinty.virtualization.windows", ApplicationFlags.HANDLES_COMMAND_LINE);
@@ -12,60 +16,115 @@ namespace Sinty.Windows {
 
         protected override int command_line (ApplicationCommandLine line) {
             var args = line.get_arguments ();
+            if (args.length == 2 && args[1] == "--start") {
+                start_guest ();
+                return 0;
+            }
             if (args.length == 3 && args[1] == "--launch") return launch (line, args[2]);
             if (args.length == 3 && args[1] == "--install") {
                 return install (line, line.create_file_for_arg (args[2]));
             }
             if (args.length != 2 || args[1].has_prefix ("-")) {
-                line.printerr ("usage: sinty-windows SOCKET\n       sinty-windows --launch PACKAGE\n" +
-                               "       sinty-windows --install FILE\n");
+                line.printerr ("usage: sinty-windows SOCKET\n       sinty-windows --start\n" +
+                               "       sinty-windows --launch PACKAGE\n       sinty-windows --install FILE\n");
                 return 2;
             }
             if (link != null) {
                 line.printerr ("sinty-windows already shows %s\n", link.path);
                 return 1;
             }
-            return serve (line, args[1]);
+            try {
+                serve (args[1]);
+            } catch (Error e) {
+                line.printerr ("%s: %s\n", args[1], e.message);
+                return 1;
+            }
+            return 0;
         }
 
         private int launch (ApplicationCommandLine line, string package_name) {
-            if (link == null || !link.connected) {
-                line.printerr ("sinty-windows: no guest is running\n");
-                return 1;
-            }
             if (!Singularity.Remote.GuestLink.valid_package (package_name)) {
                 line.printerr ("sinty-windows: %s is not an app\n", package_name);
                 return 2;
             }
-            link.launch (package_name);
+            pending_launches.add (package_name);
+            start_guest ();
             return 0;
         }
 
         private int install (ApplicationCommandLine line, File package_file) {
-            if (link == null || !link.connected) {
-                line.printerr ("sinty-windows: no guest is running\n");
-                return 1;
-            }
-            var path = package_file.get_path ();
-            if (path == null) {
+            if (package_file.get_path () == null) {
                 line.printerr ("sinty-windows: %s is not a local file\n", package_file.get_uri ());
                 return 2;
             }
+            pending_installs.add (package_file);
+            start_guest ();
+            return 0;
+        }
+
+        private void start_guest () {
+            if (link != null && link.connected) {
+                run_pending ();
+                return;
+            }
+            if (starting) return;
+            if (machine == null) machine = Singularity.Remote.GuestMachine.find ("android");
+            if (machine == null) {
+                entries.clear ();
+                drop_pending ();
+                tell (_("Android is not installed"), _("Install Android from the Store to open Android apps."));
+                return;
+            }
+            starting = true;
+            hold ();
+            machine.start.begin (null, (obj, res) => {
+                try {
+                    machine.start.end (res);
+                    serve (machine.heads_path);
+                    run_pending ();
+                } catch (Error e) {
+                    warning ("%s", e.message);
+                    drop_pending ();
+                    tell (_("Android could not start"), e.message);
+                }
+                starting = false;
+                release ();
+            });
+        }
+
+        private void run_pending () {
+            foreach (var name in pending_launches) link.launch (name);
+            foreach (var file in pending_installs) open_install (file);
+            drop_pending ();
+        }
+
+        private void drop_pending () {
+            pending_launches = new GenericArray<string> ();
+            pending_installs = new GenericArray<File> ();
+        }
+
+        private void tell (string title, string body) {
+            var note = new Notification (title);
+            note.set_body (body);
+            send_notification (null, note);
+        }
+
+        private void open_install (File package_file) {
+            var path = package_file.get_path ();
             Singularity.Remote.GuestApp? described;
             FileInputStream stream;
             try {
                 described = describe (path);
                 stream = package_file.read ();
             } catch (Error e) {
-                line.printerr ("sinty-windows: %s: %s\n", path, e.message);
-                return 1;
+                tell (_("This file cannot be installed"), e.message);
+                return;
             }
             if (described == null) {
-                line.printerr ("sinty-windows: %s is not an Android app\n", path);
-                return 1;
+                tell (_("This file cannot be installed"), _("%s is not an Android app.").printf (package_file.get_basename ()));
+                return;
             }
             new InstallDialog (this, link, described, stream).present ();
-            return 0;
         }
 
         private static Singularity.Remote.GuestApp? describe (string path) throws Error {
@@ -105,7 +164,7 @@ namespace Sinty.Windows {
             return allowed;
         }
 
-        private int serve (ApplicationCommandLine line, string path) {
+        private void serve (string path) throws Error {
             link = new Singularity.Remote.GuestLink (path);
             link.head_opened.connect ((session) => new HeadWindow (this, session).present ());
             link.apps_changed.connect ((apps) => entries.update (apps));
@@ -119,18 +178,16 @@ namespace Sinty.Windows {
             });
             link.closed.connect ((error) => {
                 if (error != null) warning ("%s", error.message);
-                entries.clear ();
+                link = null;
                 release ();
             });
             try {
                 link.start ();
-                hold ();
             } catch (Error e) {
-                line.printerr ("%s: %s\n", path, e.message);
                 link = null;
-                return 1;
+                throw e;
             }
-            return 0;
+            hold ();
         }
     }
 
