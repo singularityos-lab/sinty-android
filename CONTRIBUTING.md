@@ -1,4 +1,4 @@
-# Contributing to Sinty Virtualization
+# Contributing to Sinty Android
 
 ## Rules
 - Guests talk to the monitor through emulated hardware that they already drive. No virtio devices.
