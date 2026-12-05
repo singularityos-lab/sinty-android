@@ -169,10 +169,10 @@ if [ -n "$tasks" ] || [ -n "$gpu" ]; then
     dump system_ext /etc/selinux/system_ext_sepolicy.cil "$work/policy.cil"
     dump system_ext /etc/selinux/system_ext_file_contexts "$work/ext_contexts"
     dump system_ext "/etc/selinux/mapping/$(cat "$work/version").cil" "$work/mapping.cil"
-    grep -v 'sinty_' "$work/policy.cil" > "$work/policy.base"
-    cp "$work/policy.base" "$work/policy.cil"
     for part in ${tasks:+tasks/sinty-tasks} ${gpu:+gpu/sinty-gpu}; do
-        cat "$here/$part.cil" >> "$work/policy.cil"
+        domain=$(basename "$part" | tr - _)
+        grep -vF "$domain" "$work/policy.cil" > "$work/policy.base"
+        cat "$work/policy.base" "$here/$part.cil" > "$work/policy.cil"
         while read -r line; do
             append "$work/ext_contexts" "$line"
         done < "$here/$(dirname "$part")/file_contexts"

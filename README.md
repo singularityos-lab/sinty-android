@@ -113,6 +113,11 @@ app in the user's data directory, removing them when the app goes, so the
 apps start from the launcher like any other. `sinty-windows --launch PACKAGE`
 asks the running instance to start an app in a window of its own.
 
+When no guest is running, `--launch`, `--install` and `--start` start the
+machine described as `android` with libsingularity's `GuestMachine`, wait for
+its heads and then do what was asked. Without such a description they tell the
+user that Android is not installed, and drop the app entries.
+
 `sinty-windows --install FILE`, which Android packages open with, reads the
 package's name and icon with `sinty-apk` and asks the user to confirm. The
 monitor copies the package into the partition `sinty_inbox` of a third NVMe
@@ -129,6 +134,18 @@ app starts recording, `sinty-windows` asks once and keeps the answer in the
 permission store, where the Privacy page of Settings shows it and can change
 it at any time; until then, and whenever the program is not running, the
 guest records silence.
+
+### Distribution
+
+Android reaches users as the SXI application `dev.sinty.android`.
+`guest/lineage/sxi.sh IMAGES VERSION SEQUENCE OUT` puts an adapted image in
+`share/singularity/machines/android/`, describes the machine in
+`share/singularity/machines/android.machine`, signs the bundle and packs it.
+An image larger than `--part-size` is split, and its pieces are listed in the
+index as the release's `parts`. The machine keeps its data disk in
+`sinty-virtualization/android` of the user's data directory; the monitor makes
+it on first start with empty metadata and userdata partitions, which Android
+formats.
 
 ## Building
 
