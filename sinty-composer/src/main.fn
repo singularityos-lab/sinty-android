@@ -1,6 +1,7 @@
 package sinty.composer
 
 import binder
+import drm
 import linux
 import std.format
 import std.text
@@ -508,7 +509,11 @@ fn newDisplay(card i32, head u32) Result<Display, String> {
 
 fn main(args [String]) i32 {
     Log("starting")
-    const card = OpenCard("/dev/dri/card0") else error {
+    const path = drm.FindDisplayCard() else error {
+        Log("no card drives a screen: " + format.I32(error))
+        return 1
+    }
+    const card = OpenCard(path) else error {
         Log(error)
         return 1
     }

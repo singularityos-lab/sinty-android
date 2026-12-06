@@ -4,10 +4,10 @@ target linux
 package androidlog 0.1.0 sha256:619fadafab0b59bbe0ef6c22f8d4469ebdd5a6f213327b36fec0ce52f824a79b registry foundation
 package androidpackage 0.1.0 sha256:d15cb23f5fb4eac146b17d1f32e9fd1dcf9d7d67313fc833f1fde877173f3433 path ../androidpackage
 package binder 0.1.5 sha256:a379c747a7338d628934849187cb9e2b84ca0de445016d8e34beb1d51905e39c registry foundation
-package drm 0.2.0 sha256:fe28a8d2bc840d2176f66d2e293e6bcf962b8e0c0f79e3b26cf9f252569a7d99 registry foundation
+package drm 0.2.1 sha256:d9b595fb06d43a0660e0144509378ad79e539c541a77a66cf869afcea4e806e3 registry foundation
 package flate 0.1.0 sha256:c27b081dc87824a38e01c1075ab69d756f8d7f76d071d084018f286e7dedfa04 registry foundation
-package linux 0.2.3 sha256:ae323bd81ab1fd85622be648391e1d5c337015aefcea26d5fc11347dc3585752 registry foundation
-package texts 0.1.12 sha256:710e8f7967aab038677ca0b43d8e9c177cdc8e8055352593f8875a2b720a1ee4 registry foundation
+package linux 0.2.5 sha256:7e45faf2944572403cdc25b30d1cbe1652eb569790fe2898a12d2863f1a2205d registry foundation
+package texts 0.1.13 sha256:ab79182f14549ba1a68f6a2b6538d8a146d5d1ae2da0faaadceecc5fdee9231f registry foundation
 edge androidlog linux
 edge androidpackage flate
 edge androidpackage linux

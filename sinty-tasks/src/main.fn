@@ -356,7 +356,11 @@ fn serve(&process binder.Process, &listener Listener, &apps Apps) i32 {
 
 fn main(args [String]) i32 {
     Log("starting")
-    const card = linux.OpenFile("/dev/dri/card0", linux.ReadWriteFlag(), 0) else error {
+    const path = drm.FindDisplayCard() else error {
+        Log("no card drives a screen: " + format.I32(error))
+        return 1
+    }
+    const card = linux.OpenFile(path, linux.ReadWriteFlag(), 0) else error {
         Log("cannot open the card: " + linux.Describe(error))
         return 1
     }
