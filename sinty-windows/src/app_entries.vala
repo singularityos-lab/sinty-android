@@ -22,6 +22,16 @@ namespace Sinty.Windows {
             remove_except (kept);
         }
 
+        public string label_of (string package_name) {
+            var entry = new KeyFile ();
+            try {
+                entry.load_from_file (Path.build_filename (applications, PREFIX + package_name + ".desktop"), KeyFileFlags.NONE);
+                return entry.get_string ("Desktop Entry", "Name");
+            } catch (Error e) {
+                return package_name;
+            }
+        }
+
         public void clear () {
             remove_except (new GenericSet<string> (str_hash, str_equal));
         }

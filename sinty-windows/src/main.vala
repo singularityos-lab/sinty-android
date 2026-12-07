@@ -11,10 +11,12 @@ namespace Sinty.Windows {
         private uint shown;
         private uint busy;
         private uint idle_source;
+        private uint start_source;
         private const uint IDLE_SECONDS = 300;
         private const uint GRACE_SECONDS = 60;
-        private GenericArray<string> pending_launches = new GenericArray<string> ();
-        private GenericArray<File> pending_installs = new GenericArray<File> ();
+        private const uint START_SECONDS = 360;
+        private GenericArray<LaunchDialog> launches = new GenericArray<LaunchDialog> ();
+        private GenericArray<InstallDialog> installs = new GenericArray<InstallDialog> ();
 
         public App () {
             base ("dev.sinty.virtualization.windows", ApplicationFlags.HANDLES_COMMAND_LINE);
@@ -27,12 +29,13 @@ namespace Sinty.Windows {
                 return 0;
             }
             if (args.length == 3 && args[1] == "--launch") return launch (line, args[2]);
-            if (args.length == 3 && args[1] == "--install") {
-                return install (line, line.create_file_for_arg (args[2]));
+            if (args.length >= 3 && args[1] == "--install") {
+                for (int i = 2; i < args.length; i++) install (line.create_file_for_arg (args[i]));
+                return 0;
             }
             if (args.length != 2 || args[1].has_prefix ("-")) {
                 line.printerr ("usage: sinty-windows SOCKET\n       sinty-windows --start\n" +
-                               "       sinty-windows --launch PACKAGE\n       sinty-windows --install FILE\n");
+                               "       sinty-windows --launch PACKAGE\n       sinty-windows --install FILE...\n");
                 return 2;
             }
             if (link != null) {
@@ -53,35 +56,79 @@ namespace Sinty.Windows {
                 line.printerr ("sinty-windows: %s is not an app\n", package_name);
                 return 2;
             }
-            pending_launches.add (package_name);
+            if (link != null && link.ready) {
+                link.launch (package_name);
+                return 0;
+            }
+            var dialog = new LaunchDialog (this, package_name, entries.label_of (package_name));
+            launches.add (dialog);
+            dialog.retry.connect (start_guest);
+            watch (dialog, () => launches.remove (dialog));
+            dialog.present ();
             start_guest ();
             return 0;
         }
 
-        private int install (ApplicationCommandLine line, File package_file) {
-            if (package_file.get_path () == null) {
-                line.printerr ("sinty-windows: %s is not a local file\n", package_file.get_uri ());
-                return 2;
+        private void install (File package_file) {
+            var path = package_file.get_path ();
+            if (path == null) {
+                InstallDialog.show_failure (this, _("%s is not a file on this computer.").printf (package_file.get_uri ()));
+                return;
             }
-            pending_installs.add (package_file);
+            PackageDetails details;
+            FileInputStream stream;
+            try {
+                details = PackageDetails.read (path);
+                stream = package_file.read ();
+            } catch (Error e) {
+                InstallDialog.show_failure (this, e.message);
+                return;
+            }
+            var dialog = new InstallDialog (this, details, stream);
+            installs.add (dialog);
+            dialog.retry.connect (start_guest);
+            watch (dialog, () => installs.remove (dialog));
+            dialog.present ();
+            if (link != null && link.ready) {
+                dialog.guest_ready (link);
+                return;
+            }
             start_guest ();
-            return 0;
+        }
+
+        private delegate void Gone ();
+
+        private void watch (Gtk.Widget dialog, owned Gone gone) {
+            busy++;
+            consider_idle ();
+            dialog.destroy.connect (() => {
+                gone ();
+                busy--;
+                consider_idle ();
+            });
         }
 
         private void start_guest () {
-            if (link != null && link.connected) {
+            if (link != null && link.ready) {
                 run_pending ();
                 return;
             }
-            if (starting || stopping) return;
+            foreach (var dialog in installs) dialog.guest_starting ();
+            foreach (var dialog in launches) dialog.guest_starting ();
+            if (start_source == 0) start_source = Timeout.add_seconds (START_SECONDS, () => {
+                start_source = 0;
+                fail_pending (_("Android did not start in time."));
+                if (machine != null && machine.running) machine.stop ();
+                return Source.REMOVE;
+            });
+            if (starting || stopping || link != null) return;
             if (machine == null) {
                 machine = Singularity.Remote.GuestMachine.find ("android");
                 if (machine != null) machine.stopped.connect (guest_stopped);
             }
             if (machine == null) {
                 entries.clear ();
-                drop_pending ();
-                tell (_("Android is not installed"), _("Install Android from the Store to open Android apps."));
+                fail_pending (_("Android is not installed. Install it from the Store to open Android apps."));
                 return;
             }
             starting = true;
@@ -90,31 +137,52 @@ namespace Sinty.Windows {
                 try {
                     machine.start.end (res);
                     serve (machine.heads_path);
-                    run_pending ();
                 } catch (Error e) {
                     warning ("%s", e.message);
-                    drop_pending ();
-                    tell (_("Android could not start"), e.message);
+                    if (start_source != 0) fail_pending (_("Android could not start: %s").printf (e.message));
                 }
                 starting = false;
                 release ();
             });
         }
 
+        private void guest_ready () {
+            if (link == null || !link.ready) return;
+            if (start_source != 0) {
+                Source.remove (start_source);
+                start_source = 0;
+            }
+            run_pending ();
+        }
+
         private void run_pending () {
-            foreach (var name in pending_launches) link.launch (name);
-            foreach (var file in pending_installs) open_install (file);
-            drop_pending ();
+            foreach (var dialog in installs) dialog.guest_ready (link);
+            foreach (var dialog in launches) {
+                link.launch (dialog.package_name);
+                dialog.guest_opening ();
+            }
             consider_idle ();
         }
 
+        private void fail_pending (string message) {
+            if (start_source != 0) {
+                Source.remove (start_source);
+                start_source = 0;
+            }
+            foreach (var dialog in installs) dialog.guest_failed (message);
+            foreach (var dialog in launches) dialog.guest_failed (message);
+            if (installs.length == 0 && launches.length == 0) tell (_("Android could not start"), message);
+        }
+
         private void guest_stopped (int status) {
+            bool waiting = start_source != 0;
             stopping = false;
             if (idle_source != 0) {
                 Source.remove (idle_source);
                 idle_source = 0;
             }
-            if (pending_launches.length > 0 || pending_installs.length > 0) start_guest ();
+            if (link != null) link.stop ();
+            if (waiting) fail_pending (_("Android stopped while it was starting."));
         }
 
         private void consider_idle () {
@@ -133,53 +201,10 @@ namespace Sinty.Windows {
             });
         }
 
-        private void drop_pending () {
-            pending_launches = new GenericArray<string> ();
-            pending_installs = new GenericArray<File> ();
-        }
-
         private void tell (string title, string body) {
             var note = new Notification (title);
             note.set_body (body);
             send_notification (null, note);
-        }
-
-        private void open_install (File package_file) {
-            var path = package_file.get_path ();
-            Singularity.Remote.GuestApp? described;
-            FileInputStream stream;
-            try {
-                described = describe (path);
-                stream = package_file.read ();
-            } catch (Error e) {
-                tell (_("This file cannot be installed"), e.message);
-                return;
-            }
-            if (described == null) {
-                tell (_("This file cannot be installed"), _("%s is not an Android app.").printf (package_file.get_basename ()));
-                return;
-            }
-            var dialog = new InstallDialog (this, link, described, stream);
-            busy++;
-            consider_idle ();
-            ((Gtk.Widget) dialog).destroy.connect (() => {
-                busy--;
-                consider_idle ();
-            });
-            dialog.present ();
-        }
-
-        private static Singularity.Remote.GuestApp? describe (string path) throws Error {
-            var inspector = new Subprocess.newv ({ "sinty-apk", "inspect", path },
-                SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
-            Bytes output;
-            Bytes errors;
-            inspector.communicate (null, null, out output, out errors);
-            if (!inspector.get_successful ()) {
-                var said = ((string) errors.get_data ()).make_valid ((ssize_t) errors.get_size ()).strip ();
-                throw new IOError.INVALID_DATA (said != "" ? said : "cannot read the package");
-            }
-            return Singularity.Remote.GuestApp.parse (output.get_data ());
         }
 
         private async void ask_microphone () {
@@ -217,8 +242,10 @@ namespace Sinty.Windows {
                     consider_idle ();
                 });
                 window.present ();
+                while (launches.length > 0) launches[0].destroy ();
             });
             link.apps_changed.connect ((apps) => entries.update (apps));
+            link.notify["ready"].connect (guest_ready);
             microphone = new Singularity.Privacy.DeviceAccess (application_id, "microphone");
             microphone.changed.connect ((allowed) => {
                 if (recording && link != null) link.allow_microphone (allowed);
@@ -241,6 +268,7 @@ namespace Sinty.Windows {
                 throw e;
             }
             hold ();
+            guest_ready ();
         }
     }
 
