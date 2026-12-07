@@ -2,3 +2,7 @@ service sinty-tasks /system_ext/bin/sinty-tasks
     class main
     user system
     group system
+    disabled
+
+on property:sys.boot_completed=1
+    start sinty-tasks
