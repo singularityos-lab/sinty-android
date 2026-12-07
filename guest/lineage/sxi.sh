@@ -24,34 +24,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$root" ] && [ -n "$key" ] && [ -n "$certs" ] || usage
-for file in kernel initrd.img system.disk; do
-    [ -f "$images/$file" ] || { echo "$images/$file is missing" >&2; exit 1; }
-done
-
 id=dev.sinty.android
+here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/android-sxi.XXXXXX")
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 payload=$work/payload
-machines=$payload/share/singularity/machines
-mkdir -p "$machines/android" "$payload/Images/amd64" "$out"
-cp --sparse=always "$images/kernel" "$images/initrd.img" "$images/system.disk" "$machines/android/"
-cat > "$machines/android.machine" <<EOF
-[Machine]
-Kernel=android/kernel
-Initrd=android/initrd.img
-Disk=android/system.disk
-Memory=4096
-Width=1280
-Height=800
-PixelOrder=xbgr
-Input=true
-CommandLine=console=ttyS0 printk.devkmsg=on loop.max_part=7 androidboot.hardware=virtio androidboot.fstab_suffix=sinty androidboot.boot_devices=any androidboot.gpu=vkms androidboot.graphics=swiftshader androidboot.verifiedbootstate=orange androidboot.hypervisor.version=1 androidboot.hypervisor.vm.supported=1 androidboot.hypervisor.protected_vm.supported=0 androidboot.lcd_density=160
-EOF
-cat > "$payload/Images/amd64/main" <<'EOF'
-#!/bin/sh
-exec sinty-windows --start
-EOF
-chmod 0755 "$payload/Images/amd64/main"
+mkdir -p "$out"
+sh "$here/payload.sh" "$images" "$payload"
 cat > "$work/spec.json" <<EOF
 {
   "id": "$id",
