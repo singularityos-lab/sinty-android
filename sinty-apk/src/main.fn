@@ -4,7 +4,7 @@ import androidpackage
 import std.io
 
 fn usage() String {
-    "usage: sinty-apk inspect FILE\n"
+    "usage: sinty-apk inspect FILE\n       sinty-apk describe FILE\n"
 }
 
 fn complain(message String) i32 {
@@ -14,9 +14,11 @@ fn complain(message String) i32 {
 
 // Writes the package, the label and the icon of the Android package at
 // args[1], the first two each ended by a zero byte, so that a program can
-// show what it is before it is installed.
+// show what it is before it is installed. describe writes its version and
+// the permissions it asks for, one per line, each ended by a zero byte,
+// between the label and the icon.
 fn main(args [String]) i32 {
-    if len(args) != 2 || args[0] != "inspect" {
+    if len(args) != 2 || (args[0] != "inspect" && args[0] != "describe") {
         discard io.WriteStderrText(usage())
         return 2
     }
@@ -31,6 +33,15 @@ fn main(args [String]) i32 {
     out.Byte(0)
     out.Text(app.Label)
     out.Byte(0)
+    if args[0] == "describe" {
+        const request = androidpackage.ReadRequest(archive) else reason {
+            return complain(args[1] + ": " + reason)
+        }
+        out.Text(request.Version)
+        out.Byte(0)
+        out.Text(request.Permissions)
+        out.Byte(0)
+    }
     out.Bytes(app.Icon)
     const described = out.Take() else reason {
         return complain(reason)

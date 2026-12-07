@@ -14,6 +14,14 @@ fn iconAttribute() u64 {
     16842754
 }
 
+fn nameAttribute() u64 {
+    16842755
+}
+
+fn versionNameAttribute() u64 {
+    16843292
+}
+
 // A value of an attribute or a resource as Android stores it: its kind,
 // its data, and its text when it is a string.
 struct TypedValue {
@@ -119,9 +127,18 @@ struct xmlElement {
 
 // Finds the first element called `element`.
 fn findElement(xml bytes.Bytes, element String) xmlElement {
+    findElementAfter(xml, element, xmlElement { found = false pool = 0 map = 0 mapCount = 0 at = 0 })
+}
+
+// Finds the next element called `element` after the one at `after`, or
+// the first when `after` was not found.
+fn findElementAfter(xml bytes.Bytes, element String, after xmlElement) xmlElement {
     const size = lengthOf(xml)
-    var place = xmlElement { found = false pool = 0 map = 0 mapCount = 0 at = 0 }
+    var place = xmlElement { found = false pool = after.pool map = after.map mapCount = after.mapCount at = 0 }
     var at = word16(xml, 2)
+    if after.found {
+        at = after.at + word32(xml, after.at + 4)
+    }
     while at + 8 <= size {
         const kind = word16(xml, at)
         const length = word32(xml, at + 4)
@@ -156,7 +173,25 @@ fn rawText(xml bytes.Bytes, pool u64, raw u64) String {
 // Returns attribute `id` of the first element called `element` in a
 // binary XML file, or a value of kind 0 when there is none.
 fn XmlAttribute(xml bytes.Bytes, element String, id u64) TypedValue {
-    const place = findElement(xml, element)
+    attributeOf(xml, findElement(xml, element), id)
+}
+
+// Returns the text of attribute `id` of every element called `element`,
+// one per line.
+fn XmlAttributeLines(xml bytes.Bytes, element String, id u64) String {
+    var lines = ""
+    var place = findElement(xml, element)
+    while place.found {
+        const value = attributeOf(xml, place, id)
+        if value.Text != "" {
+            lines = lines + value.Text + "\n"
+        }
+        place = findElementAfter(xml, element, place)
+    }
+    lines
+}
+
+fn attributeOf(xml bytes.Bytes, place xmlElement, id u64) TypedValue {
     if !place.found return noValue()
     const count = word16(xml, place.at + 28)
     var index u64 = 0

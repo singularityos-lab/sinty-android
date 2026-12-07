@@ -2,7 +2,7 @@ format foundation.lock/v1
 root sinty.tasks 0.1.0
 target linux
 package androidlog 0.1.0 sha256:619fadafab0b59bbe0ef6c22f8d4469ebdd5a6f213327b36fec0ce52f824a79b registry foundation
-package androidpackage 0.1.0 sha256:d15cb23f5fb4eac146b17d1f32e9fd1dcf9d7d67313fc833f1fde877173f3433 path ../androidpackage
+package androidpackage 0.1.0 sha256:a386cd160122410083d7c1c138f589d8dcd3ebbe66724c12ba87ca2640b26742 path ../androidpackage
 package binder 0.1.5 sha256:a379c747a7338d628934849187cb9e2b84ca0de445016d8e34beb1d51905e39c registry foundation
 package drm 0.2.1 sha256:d9b595fb06d43a0660e0144509378ad79e539c541a77a66cf869afcea4e806e3 registry foundation
 package flate 0.1.0 sha256:c27b081dc87824a38e01c1075ab69d756f8d7f76d071d084018f286e7dedfa04 registry foundation

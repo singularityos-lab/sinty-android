@@ -21,6 +21,35 @@ struct App {
     IconPath String
 }
 
+// What the user is told before installing an app: its version and the
+// permissions it asks for, one per line.
+struct Request {
+    Version String
+    Permissions String
+}
+
+// Reads the version and the permissions of the app in `archive`.
+fn ReadRequest(archive Archive) Result<own Request, String> {
+    const manifest = archive.File(manifestName()) else reason {
+        return .Err(reason)
+    }
+    var version = ""
+    const versionValue = XmlAttribute(manifest, "manifest", versionNameAttribute())
+    if versionValue.Kind == typeString() {
+        version = text.Copy(versionValue.Text)
+    }
+    if versionValue.Kind == typeReference() {
+        match archive.File(tableName()) {
+            Ok(table): {
+                version = text.Copy(ResourceValue(table, versionValue.Data, false).Text)
+            }
+            Err(reason): {}
+        }
+    }
+    const permissions = XmlAttributeLines(manifest, "uses-permission", nameAttribute())
+    .Ok(own Request { Version = version Permissions = permissions })
+}
+
 // Reads the package, label and icon of the app in `archive`.
 fn ReadApp(archive Archive) Result<own App, String> {
     const manifest = archive.File(manifestName()) else reason {
