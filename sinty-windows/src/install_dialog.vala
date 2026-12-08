@@ -15,9 +15,7 @@ namespace Sinty.Windows {
         private bool failed;
 
         public InstallDialog (Gtk.Application app, PackageDetails details, FileInputStream package_stream) {
-            base (app, _("Install %s?").printf (details.label), null,
-                  _("It is added to your Android apps and opens in a window of its own."),
-                  _("Install"), ActionStyle.SUGGESTED);
+            base (app, _("Install %s?").printf (details.label), null, null, _("Install"), ActionStyle.SUGGESTED);
             this.package_stream = package_stream;
             closes_on_primary = false;
 
@@ -33,10 +31,10 @@ namespace Sinty.Windows {
             name.wrap = true;
             custom_area.append (name);
 
-            var group = new Singularity.Widgets.PreferencesGroup (_("This App Can"));
+            var group = new Singularity.Widgets.PreferencesGroup (_("Permissions"));
             var allowed = details.described_permissions ();
             foreach (var permission in allowed) group.add_row (new Singularity.Widgets.ActionRow (permission, null));
-            if (allowed.length == 0) group.add_row (new Singularity.Widgets.ActionRow (_("Run without special permissions"), null));
+            if (allowed.length == 0) group.add_row (new Singularity.Widgets.ActionRow (_("None"), null));
             var scroller = new Gtk.ScrolledWindow ();
             scroller.hscrollbar_policy = Gtk.PolicyType.NEVER;
             scroller.propagate_natural_height = true;
@@ -88,7 +86,7 @@ namespace Sinty.Windows {
             failed = false;
             spinner.visible = true;
             status.remove_css_class ("error");
-            status.label = wanted ? _("Starting Android. The app is installed as soon as it is ready.") : _("Starting Android…");
+            status.label = wanted ? _("Starting Android, then installing…") : _("Starting Android…");
             progress.visible = true;
             primary_label = _("Install");
             primary_sensitive = !wanted;
@@ -127,7 +125,7 @@ namespace Sinty.Windows {
         private void begin () {
             var descriptor = package_stream as FileDescriptorBased;
             if (descriptor == null) {
-                fail (_("The package cannot be read."));
+                fail (_("This APK file is unreadable."));
                 return;
             }
             waiting = link.installed.connect (on_installed);
@@ -173,8 +171,8 @@ namespace Sinty.Windows {
         public static void show_failure (Gtk.Application? app, string message) {
             if (app == null) return;
             var notice = new Singularity.Widgets.ConfirmDialog.message (
-                app, _("The app could not be installed"), null,
-                message != "" ? message : _("Android did not say why."));
+                app, _("Install failed"), null,
+                message != "" ? message : _("Android reported no reason."));
             notice.present ();
         }
     }

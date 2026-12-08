@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Android Apps
-Comment=Open Android apps in windows
+Comment=Install and run Android apps
 Exec=sinty-windows --install %f
 Icon=application-x-executable
 NoDisplay=true

@@ -72,7 +72,7 @@ namespace Sinty.Windows {
         private void install (File package_file) {
             var path = package_file.get_path ();
             if (path == null) {
-                InstallDialog.show_failure (this, _("%s is not a file on this computer.").printf (package_file.get_uri ()));
+                InstallDialog.show_failure (this, _("%s is not a local file.").printf (package_file.get_uri ()));
                 return;
             }
             PackageDetails details;
@@ -117,7 +117,7 @@ namespace Sinty.Windows {
             foreach (var dialog in launches) dialog.guest_starting ();
             if (start_source == 0) start_source = Timeout.add_seconds (START_SECONDS, () => {
                 start_source = 0;
-                fail_pending (_("Android did not start in time."));
+                fail_pending (_("Android did not start within %u minutes.").printf (START_SECONDS / 60));
                 if (machine != null && machine.running) machine.stop ();
                 return Source.REMOVE;
             });
@@ -128,7 +128,7 @@ namespace Sinty.Windows {
             }
             if (machine == null) {
                 entries.clear ();
-                fail_pending (_("Android is not installed. Install it from the Store to open Android apps."));
+                fail_pending (_("Android is not installed. Get it from the Store."));
                 return;
             }
             starting = true;
@@ -211,7 +211,7 @@ namespace Sinty.Windows {
             bool? answer = yield microphone.kept ();
             if (answer == null) {
                 answer = yield ask (_("Let Android apps use the microphone?"),
-                    _("They hear it only while one of them records, and each app still asks Android for its own permission."));
+                    _("Active only while an app records. Each app also needs its Android microphone permission."));
                 yield microphone.remember (answer);
             }
             if (link != null) link.allow_microphone (answer && recording);

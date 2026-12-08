@@ -19,7 +19,7 @@ namespace Sinty.Windows {
             describer.communicate (null, null, out output, out errors);
             if (!describer.get_successful ()) {
                 var said = ((string) errors.get_data ()).make_valid ((ssize_t) errors.get_size ()).strip ();
-                throw new IOError.INVALID_DATA (said != "" ? said : _("The package cannot be read."));
+                throw new IOError.INVALID_DATA (said != "" ? said : _("This APK file is unreadable."));
             }
             unowned uint8[] data = output.get_data ();
             string[] fields = {};
@@ -27,12 +27,12 @@ namespace Sinty.Windows {
             while (fields.length < 4) {
                 int end = at;
                 while (end < data.length && data[end] != 0) end++;
-                if (end >= data.length) throw new IOError.INVALID_DATA (_("The package cannot be read."));
+                if (end >= data.length) throw new IOError.INVALID_DATA (_("This APK file is unreadable."));
                 fields += ((string) data[at:end]).make_valid (end - at);
                 at = end + 1;
             }
             if (!Singularity.Remote.GuestLink.valid_package (fields[0])) {
-                throw new IOError.INVALID_DATA (_("It is not an Android app."));
+                throw new IOError.INVALID_DATA (_("This file is not an Android app."));
             }
             string[] permissions = {};
             foreach (var line in fields[3].split ("\n")) {
