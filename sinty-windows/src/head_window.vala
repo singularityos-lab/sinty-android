@@ -39,7 +39,7 @@ namespace Sinty.Windows {
         }
 
         private void name_surface () {
-            var toplevel = get_surface () as Gdk.Wayland.Toplevel;
+            var toplevel = get_surface () as Sit.Wayland.Toplevel;
             if (toplevel != null && session.app_id != "") toplevel.set_application_id (session.app_id);
         }
     }
