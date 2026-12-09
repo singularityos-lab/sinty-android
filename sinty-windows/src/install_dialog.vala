@@ -7,22 +7,22 @@ namespace Sinty.Windows {
 
         private Singularity.Remote.GuestLink? link;
         private FileInputStream package_stream;
-        private Gtk.Box progress;
-        private Gtk.Spinner spinner;
-        private Gtk.Label status;
+        private Sit.Box progress;
+        private Sit.Spinner spinner;
+        private Sit.Label status;
         private ulong waiting;
         private bool wanted;
         private bool failed;
 
-        public InstallDialog (Gtk.Application app, PackageDetails details, FileInputStream package_stream) {
+        public InstallDialog (Sit.Application app, PackageDetails details, FileInputStream package_stream) {
             base (app, _("Install %s?").printf (details.label), null, null, _("Install"), ActionStyle.SUGGESTED);
             this.package_stream = package_stream;
             closes_on_primary = false;
 
             var icon = picture_of (details.icon);
-            if (icon == null) icon = new Gtk.Image.from_icon_name ("application-x-executable") { pixel_size = ICON_SIZE };
+            if (icon == null) icon = new Sit.Image.from_icon_name ("application-x-executable") { pixel_size = ICON_SIZE };
             custom_area.append (icon);
-            var name = new Gtk.Label (details.version != ""
+            var name = new Sit.Label (details.version != ""
                 ? _("Version %s").printf (details.version) + " · " + details.package_name
                 : details.package_name);
             name.add_css_class ("dim-label");
@@ -35,24 +35,24 @@ namespace Sinty.Windows {
             var allowed = details.described_permissions ();
             foreach (var permission in allowed) group.add_row (new Singularity.Widgets.ActionRow (permission, null));
             if (allowed.length == 0) group.add_row (new Singularity.Widgets.ActionRow (_("None"), null));
-            var scroller = new Gtk.ScrolledWindow ();
-            scroller.hscrollbar_policy = Gtk.PolicyType.NEVER;
+            var scroller = new Sit.ScrolledWindow ();
+            scroller.hscrollbar_policy = Sit.PolicyType.NEVER;
             scroller.propagate_natural_height = true;
             scroller.max_content_height = 220;
             scroller.child = group;
             scroller.margin_top = 4;
             custom_area.append (scroller);
 
-            progress = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
-            progress.halign = Gtk.Align.CENTER;
+            progress = new Sit.Box (Sit.Orientation.HORIZONTAL, 8);
+            progress.halign = Sit.Align.CENTER;
             progress.margin_top = 4;
-            spinner = new Gtk.Spinner ();
+            spinner = new Sit.Spinner ();
             spinner.spinning = true;
             progress.append (spinner);
-            status = new Gtk.Label (_("Starting Android…"));
+            status = new Sit.Label (_("Starting Android…"));
             status.wrap = true;
             status.max_width_chars = 40;
-            status.justify = Gtk.Justification.CENTER;
+            status.justify = Sit.Justification.CENTER;
             progress.append (status);
             custom_area.append (progress);
 
@@ -92,11 +92,11 @@ namespace Sinty.Windows {
             primary_sensitive = !wanted;
         }
 
-        private static Gtk.Widget? picture_of (Bytes data) {
+        private static Sit.Widget? picture_of (Bytes data) {
             if (data.get_size () == 0) return null;
             try {
                 var texture = Gdk.Texture.from_bytes (data);
-                var image = new Gtk.Image.from_paintable (texture);
+                var image = new Sit.Image.from_paintable (texture);
                 image.pixel_size = ICON_SIZE;
                 return image;
             } catch (Error e) {
@@ -168,7 +168,7 @@ namespace Sinty.Windows {
             }
         }
 
-        public static void show_failure (Gtk.Application? app, string message) {
+        public static void show_failure (Sit.Application? app, string message) {
             if (app == null) return;
             var notice = new Singularity.Widgets.ConfirmDialog.message (
                 app, _("Install failed"), null,

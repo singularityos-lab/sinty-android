@@ -5,7 +5,7 @@ namespace Sinty.Windows {
 
         public Singularity.Remote.GuestSession session { get; construct; }
 
-        public HeadWindow (Gtk.Application app, Singularity.Remote.GuestSession session) {
+        public HeadWindow (Sit.Application app, Singularity.Remote.GuestSession session) {
             Object (application: app, session: session);
         }
 
@@ -27,7 +27,7 @@ namespace Sinty.Windows {
                 session.request_close ();
                 return true;
             });
-            ((Gtk.Widget) this).realize.connect (name_surface);
+            ((Sit.Widget) this).realize.connect (name_surface);
             session.notify["app-id"].connect (name_surface);
             session.notify["top-color"].connect (() => band_color = session.top_color);
             display.grab_focus ();

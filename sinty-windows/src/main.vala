@@ -98,7 +98,7 @@ namespace Sinty.Windows {
 
         private delegate void Gone ();
 
-        private void watch (Gtk.Widget dialog, owned Gone gone) {
+        private void watch (Sit.Widget dialog, owned Gone gone) {
             busy++;
             consider_idle ();
             dialog.destroy.connect (() => {
@@ -237,7 +237,7 @@ namespace Sinty.Windows {
                 var window = new HeadWindow (this, session);
                 shown++;
                 consider_idle ();
-                ((Gtk.Widget) window).destroy.connect (() => {
+                ((Sit.Widget) window).destroy.connect (() => {
                     shown--;
                     consider_idle ();
                 });
