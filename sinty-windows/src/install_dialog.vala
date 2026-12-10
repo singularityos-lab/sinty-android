@@ -95,7 +95,7 @@ namespace Sinty.Windows {
         private static Sit.Widget? picture_of (Bytes data) {
             if (data.get_size () == 0) return null;
             try {
-                var texture = Gdk.Texture.from_bytes (data);
+                var texture = Sit.Texture.from_bytes (data);
                 var image = new Sit.Image.from_paintable (texture);
                 image.pixel_size = ICON_SIZE;
                 return image;
