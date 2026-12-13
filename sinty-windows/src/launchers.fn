@@ -1,0 +1,113 @@
+package sinty.windows
+
+import sinty
+import sinty.remote
+import sit.display
+import sit.glib
+import std.bytes
+import std.collections
+import std.format
+import std.text
+import texts
+
+fn launcherDirectory() String {
+    glib.GetUserDataDir() + "/applications"
+}
+
+fn iconDirectory(size i32) String {
+    const side = format.I32(size)
+    glib.GetUserDataDir() + "/icons/hicolor/" + side + "x" + side + "/apps"
+}
+
+fn removeIcons(id String, keep i32) void {
+    for size in [48, 64, 72, 96, 128, 144, 192, 256, 512] {
+        if size == keep continue
+        discard glib.Unlink(iconDirectory(size) + "/" + id + ".png")
+    }
+}
+
+fn saveIcon(id String, data bytes.Bytes) Result<bool, String> {
+    const size = data.Len() else { return .Ok(false) }
+    if size == 0 return .Ok(false)
+    const native = glib.NewNativeBytes(data) else { return .Ok(false) }
+    const image = match display.NewPixbufFromBytes(native) {
+        Some(found): found
+        None: { return .Ok(false) }
+    }
+    const side = IconSize(image.Width(), image.Height())
+    removeIcons(id, side)
+    const dir = iconDirectory(side)
+    discard glib.MkdirWithParents(dir, 493)
+    const file = dir + "/" + id + ".png"
+    if image.Width() == side && image.Height() == side {
+        image.SavePng(file) else e { return .Err(e) }
+        return .Ok(true)
+    }
+    match image.Scale(side, side) {
+        Some(picture): {
+            picture.SavePng(file) else e { return .Err(e) }
+            .Ok(true)
+        }
+        None: .Ok(false)
+    }
+}
+
+fn writeEntry(app remote.GuestApp) Result<void, String> {
+    const id = launcherPrefix() + app.Package
+    const icon = saveIcon(id, app.Icon) else e { return .Err(e) }
+    const contents = DesktopEntry(app.Package, app.Label, icon) else e {
+        return .Err(e)
+    }
+    const dir = launcherDirectory()
+    discard glib.MkdirWithParents(dir, 493)
+    const file = glib.NewKeyFile()
+    file.LoadFromData(contents, 0) else e { return .Err(e.Message + "") }
+    file.SaveToFile(dir + "/" + id + ".desktop") else e {
+        return .Err(e.Message + "")
+    }
+    .Ok
+}
+
+fn labelOf(name String) String {
+    const path = launcherDirectory() + "/" + launcherPrefix() + name
+    const entry = glib.NewKeyFile()
+    entry.LoadFromFile(path + ".desktop", 0) else { return name + "" }
+    const label = entry.GetString("Desktop Entry", "Name") else {
+        return name + ""
+    }
+    label
+}
+
+fn updateApps(&apps collections.Queue<own remote.GuestApp>) void {
+    var kept = texts.NewList()
+    while !apps.IsEmpty() {
+        const app = match apps.Dequeue() {
+            Some(found): found
+            None: { break }
+        }
+        writeEntry(app) else reason {
+            glib.Warning("sinty-windows", app.Package + ": " + reason)
+            continue
+        }
+        kept.Append(launcherPrefix() + app.Package)
+    }
+    removeExcept(kept)
+}
+
+fn removeExcept(kept texts.List) void {
+    const dir = launcherDirectory()
+    const files = sinty.FolderNames(dir)
+    var i = 0
+    while i < files.Len() {
+        const name = files.At(i)
+        i += 1
+        if !text.StartsWith(name, launcherPrefix()) continue
+        if !text.EndsWith(name, ".desktop") continue
+        const id = texts.Slice(name, 0, text.ByteLen(name) - 8)
+        if kept.Contains(id) continue
+        const path = dir + "/" + name
+        if !GuestEntry(name, sinty.ReadTextFile(path)) continue
+        discard glib.Unlink(path)
+        removeIcons(id, 0)
+    }
+}

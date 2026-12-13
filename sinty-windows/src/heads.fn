@@ -1,0 +1,169 @@
+package sinty.windows
+
+import sinty
+import sinty.i18n
+import sinty.remote
+import sit
+import sit.display
+import sit.gio
+
+fn desktopFlag(key String) bool {
+    match sinty.SafeSettings("dev.sinty.desktop") {
+        Some(settings): {
+            gio.SettingsHasKey(settings, key) && settings.GetBoolean(key)
+        }
+        None: false
+    }
+}
+
+fn nameHead(raw *void, session remote.GuestSession) void {
+    windowOf(raw).SetTitle(session.Title())
+    if session.AppId() == "" return
+    match sit.NativeFrom(raw, false).GetSurface() {
+        Some(surface): display.SetWaylandApplicationId(surface, session.AppId())
+        None: {}
+    }
+}
+
+fn headBand(raw *void) sit.Widget {
+    const band = sinty.NewCustomWidget("guest-band")
+    band.Widget.SetSizeRequest(-1, 52)
+    band.Widget.SetHexpand(true)
+    band.OnDraw(fn(snapshot sinty.Snapshot, w i32, h i32) void capture(raw) {
+        const color = sinty.ObjectText(raw, "top-color")
+        if color == "" return
+        match sinty.ParseColor(color) {
+            Some(rgb): snapshot.Fill(rgb, 0.0, 0.0, f64.From(w), f64.From(h))
+            None: {}
+        }
+    })
+    sinty.SetObjectPointer(raw, "band", band.Widget.Pointer())
+    sit.WidgetFrom(band.Widget.Pointer(), false)
+}
+
+fn backButton(raw *void) sit.Button {
+    const back = sinty.NewBubbleButton("go-previous-symbolic", i18n.Tr("Back"))
+    discard back.ConnectClicked(fn() void capture(raw) {
+        sinty.EmitObjectText(raw, "head-event", "back")
+    })
+    back
+}
+
+fn floatingControls(window sit.Window, screen sit.Widget) void {
+    const raw = window.Pointer()
+    window.AddCssClass("floating-bubbles")
+    const hidden = sit.NewBox(.Vertical, 0)
+    hidden.SetVisible(false)
+    window.SetTitlebar(hidden)
+    const content = sit.NewBox(.Vertical, 0)
+    content.Append(headBand(raw))
+    content.Append(screen)
+    const controls = sinty.NewHoverControls()
+    controls.SetContent(content)
+    controls.Add(backButton(raw))
+    const drag = sinty.NewBubbleButton("list-drag-handle-symbolic",
+        i18n.Tr("Drag Window"))
+    drag.AddCssClass("singularity-window-control")
+    sinty.AttachWindowDrag(drag)
+    controls.Add(drag)
+    const close = sinty.NewBubbleButton("window-close-symbolic",
+        i18n.Tr("Close Window"))
+    close.AddCssClass("singularity-window-control")
+    discard close.ConnectClicked(fn() void capture(raw) {
+        windowOf(raw).Close()
+    })
+    controls.Add(close)
+    window.SetChild(controls.Root)
+}
+
+fn headContent(window sit.Window, screen sit.Widget) void {
+    const raw = window.Pointer()
+    if desktopFlag("force-ssd") {
+        window.AddCssClass("ssd-mode")
+        window.AddCssClass("static-titlebar")
+        const box = sit.NewBox(.Vertical, 0)
+        const toolbar = sit.NewBox(.Horizontal, 6)
+        toolbar.AddCssClass("ssd-mode")
+        toolbar.Append(backButton(raw))
+        box.Append(toolbar)
+        box.Append(screen)
+        window.SetChild(box)
+        return
+    }
+    if desktopFlag("legacy-titlebar") {
+        window.AddCssClass("legacy-titlebar")
+        window.AddCssClass("static-titlebar")
+        const titlebar = sit.NewHeaderBar()
+        titlebar.SetShowTitleButtons(true)
+        titlebar.PackStart(backButton(raw))
+        window.SetTitlebar(titlebar)
+        window.SetChild(screen)
+        return
+    }
+    floatingControls(window, screen)
+}
+
+fn openHead(owner *void, $session remote.GuestSession) void {
+    const native = sit.NewApplicationWindow(application(owner))
+    native.SetShowMenubar(false)
+    sinty.AddWindowControls(native)
+    const raw = native.Pointer()
+    const window = windowOf(raw)
+    window.AddCssClass("singularity")
+    window.AddCssClass("singularity-app")
+    window.SetDefaultSize(session.Width(), session.Height() + 52)
+    const screen = remote.NewRemoteDisplay(session)
+    screen.SetHexpand(true)
+    screen.SetVexpand(true)
+    headContent(window, screen)
+    const state = session.Pointer()
+    sinty.SetObjectPointer(state, "window", raw)
+    session.OnColor(fn(color String) void capture(state) {
+        const current = sinty.ObjectPointer(state, "window")
+        if isNull(current) return
+        const band = sinty.ObjectPointer(current, "band")
+        if isNull(band) return
+        sinty.SetObjectText(current, "top-color", color)
+        sit.WidgetFrom(band, false).QueueDraw()
+    })
+    session.OnTitle(fn() void capture(state) {
+        const current = sinty.ObjectPointer(state, "window")
+        if !isNull(current) {
+            sinty.EmitObjectText(current, "head-event", "name")
+        }
+    })
+    session.OnClosed(fn() void capture(state) {
+        const current = sinty.ObjectPointer(state, "window")
+        if !isNull(current) { windowOf(current).Destroy() }
+    })
+    change(owner, "shown", 1.0)
+    considerIdle(owner)
+    discard window.ConnectDestroy(fn() void capture(owner, state) {
+        sinty.ForgetObjectData(state, "window")
+        change(owner, "shown", -1.0)
+        considerIdle(owner)
+    })
+    discard window.ConnectRealize(fn() void capture(raw) {
+        sinty.EmitObjectText(raw, "head-event", "name")
+    })
+    discard window.ConnectCloseRequest(fn() bool capture(raw) {
+        sinty.EmitObjectText(raw, "head-event", "request-close")
+        true
+    })
+    nameHead(raw, session)
+    attachSession(raw, $session)
+    discard screen.GrabFocus()
+    window.Present()
+}
+
+fn attachSession(raw *void, $session remote.GuestSession) void {
+    sinty.OnObjectText(raw, "head-event",
+        fn(event String) void capture(raw, $session) {
+            if event == "name" { nameHead(raw, session) }
+            if event == "request-close" { session.RequestClose() }
+            if event == "back" {
+                session.SendKey(0, 166, true)
+                session.SendKey(0, 166, false)
+            }
+        })
+}

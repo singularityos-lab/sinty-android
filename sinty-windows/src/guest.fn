@@ -1,0 +1,194 @@
+package sinty.windows
+
+import sinty
+import sinty.i18n
+import sinty.remote
+import sit
+import sit.glib
+import std.collections
+import texts
+
+fn flag(owner *void, key String, on bool) void {
+    sinty.SetObjectNumber(owner, key, 1.0 if on else 0.0)
+}
+
+fn active(owner *void, key String) bool {
+    sinty.ObjectNumber(owner, key, 0.0) != 0.0
+}
+
+fn value(owner *void, key String) u32 {
+    const n = u32.From(sinty.ObjectNumber(owner, key, 0.0)) else { return 0 }
+    n
+}
+
+fn change(owner *void, key String, step f64) void {
+    const prior = sinty.ObjectNumber(owner, key, 0.0)
+    sinty.SetObjectNumber(owner, key, prior + step)
+}
+
+fn removeTimer(owner *void, key String) void {
+    const id = value(owner, key)
+    if id != 0 { discard glib.SourceRemove(id) }
+    sinty.ForgetObjectData(owner, key)
+}
+
+fn linked(owner *void) bool { sinty.ObjectHas(owner, "guest-link") }
+
+fn linkOf(owner *void) remote.GuestLink {
+    remote.GuestLinkFrom(sinty.ObjectPointer(owner, "guest-link"))
+}
+
+fn ready(owner *void) bool { linked(owner) && linkOf(owner).Ready() }
+
+fn running(owner *void) bool { sinty.ObjectHas(owner, "machine") }
+
+fn machineOf(owner *void) remote.GuestMachine {
+    remote.GuestMachineFrom(sinty.ObjectPointer(owner, "machine"))
+}
+
+fn wake(owner *void) void { sinty.EmitObjectEvent(owner, "wake") }
+
+fn machineStopped(owner *void) void {
+    const waiting = active(owner, "deadline")
+    flag(owner, "stopping", false)
+    removeTimer(owner, "idle")
+    sinty.ForgetObjectData(owner, "machine")
+    if linked(owner) { linkOf(owner).Stop() }
+    if waiting {
+        failPending(owner, i18n.Tr("Android stopped while it was starting."))
+    }
+    wake(owner)
+}
+
+fn idle(owner *void) bool {
+    linked(owner) && running(owner) && !active(owner, "stopping") &&
+        !active(owner, "shown") && !active(owner, "busy") &&
+        !active(owner, "recording")
+}
+
+fn considerIdle(owner *void) void {
+    removeTimer(owner, "idle")
+    if !idle(owner) return
+    const id = glib.TimeoutAddSecondsFull(0, 300, fn() bool capture(owner) {
+        sinty.ForgetObjectData(owner, "idle")
+        if idle(owner) {
+            flag(owner, "stopping", true)
+            machineOf(owner).ShutDown(linkOf(owner), 60)
+        }
+        false
+    })
+    sinty.SetObjectNumber(owner, "idle", f64.From(id))
+}
+
+fn deadline(owner *void) void {
+    if active(owner, "deadline") return
+    const id = glib.TimeoutAddSecondsFull(0, 360, fn() bool capture(owner) {
+        sinty.ForgetObjectData(owner, "deadline")
+        const message = i18n.Tr("Android did not start within %u minutes.")
+        failPending(owner, texts.Replace(message, "%u", "6"))
+        if running(owner) { machineOf(owner).Stop() }
+        false
+    })
+    sinty.SetObjectNumber(owner, "deadline", f64.From(id))
+}
+
+fn stoppedStarting(owner *void, reason String) void {
+    flag(owner, "starting", false)
+    if reason != "" {
+        glib.Warning("sinty-windows", reason)
+        if active(owner, "deadline") {
+            const message = i18n.Tr("Android could not start: %s")
+            failPending(owner, texts.Replace(message, "%s", reason))
+        }
+    }
+    wake(owner)
+}
+
+fn startGuest(owner *void) void {
+    if ready(owner) {
+        runPending(owner)
+        return
+    }
+    dialogs(owner, fn(window *void) void { guestStarting(window) })
+    deadline(owner)
+    if active(owner, "starting") || active(owner, "stopping") || linked(owner) {
+        return
+    }
+    if running(owner) {
+        serve(owner, remote.HeadsPath()) else e {
+            stoppedStarting(owner, e)
+            return
+        }
+        return
+    }
+    const path = match remote.AndroidMachine() {
+        Some(found): found
+        None: {
+            removeExcept(texts.NewList())
+            const text = i18n.Tr(
+                "Android is not installed. Get it from the Store.")
+            failPending(owner, text)
+            return
+        }
+    }
+    flag(owner, "starting", true)
+    const machine = remote.StartAndroid(path) else e {
+        stoppedStarting(owner, e)
+        return
+    }
+    sinty.SetObjectReference(owner, "machine", machine.Pointer())
+    machine.OnStopped(fn(status i32) void capture(owner) {
+        discard status
+        machineStopped(owner)
+    })
+    machine.WaitForHeads(fn(reason String) void capture(owner) {
+        if reason != "" {
+            stoppedStarting(owner, reason)
+            return
+        }
+        serve(owner, remote.HeadsPath()) else e {
+            stoppedStarting(owner, e)
+            return
+        }
+        stoppedStarting(owner, "")
+    })
+}
+
+fn serve(owner *void, path String) Result<void, String> {
+    const link = remote.NewGuestLink(path)
+    link.OnHead(fn(session remote.GuestSession) void capture(owner) {
+        openHead(owner, session.Retain())
+        dialogs(owner, fn(window *void) void {
+                if !installing(window) { windowOf(window).Destroy() }
+            })
+    })
+    link.OnApps(fn(&apps collections.Queue<own remote.GuestApp>) void {
+        updateApps(&apps)
+    })
+    link.OnReady(fn() void capture(owner) {
+        removeTimer(owner, "deadline")
+        runPending(owner)
+    })
+    link.OnInstalled(fn(done bool, reason String) void capture(owner) {
+        installed(owner, done, reason)
+    })
+    link.OnMicrophone(fn(wanted bool) void capture(owner) {
+        flag(owner, "recording", wanted)
+        considerIdle(owner)
+        if wanted { readMicrophone(owner, true) }
+    })
+    link.OnClosed(fn(reason String) void capture(owner) {
+        if reason != "" { glib.Warning("sinty-windows", reason) }
+        unwatchMicrophone(owner)
+        flag(owner, "recording", false)
+        sinty.ForgetObjectData(owner, "guest-link")
+        considerIdle(owner)
+        disconnected(owner)
+        wake(owner)
+    })
+    link.Start() else e { return .Err(e) }
+    sinty.SetObjectReference(owner, "guest-link", link.Pointer())
+    watchMicrophone(owner)
+    link.Theme(value(owner, "accent"), active(owner, "dark"))
+    .Ok
+}

@@ -1,0 +1,57 @@
+package sinty.windows
+
+import sinty.remote
+import sit.glib
+import std.text
+
+fn launcherPrefix() String {
+    "sinty-virtualization."
+}
+
+// Builds the launcher only after checking the name used in Exec.
+fn DesktopEntry(
+    name String,
+    label String,
+    hasIcon bool
+) Result<String, String> {
+    if !remote.ValidPackage(name) return .Err("invalid Android package")
+    const id = launcherPrefix() + name
+    const entry = glib.NewKeyFile()
+    const group = "Desktop Entry"
+    entry.SetString(group, "Type", "Application")
+    entry.SetString(group, "Name", label)
+    entry.SetString(group, "Exec", "sinty-windows --launch " + name)
+    var icon = "application-x-executable"
+    if hasIcon { icon = id + "" }
+    entry.SetString(group, "Icon", icon)
+    entry.SetString(group, "StartupWMClass", id)
+    entry.SetString(group, "Categories", "Android;")
+    entry.SetString(group, "X-Sinty-Guest-App", "true")
+    .Ok(entry.ToData())
+}
+
+// Recognizes entries the guest launcher can remove when an app disappears.
+fn GuestEntry(file String, contents String) bool {
+    if !text.StartsWith(file, launcherPrefix()) return false
+    if !text.EndsWith(file, ".desktop") return false
+    const entry = glib.NewKeyFile()
+    entry.LoadFromData(contents, 0) else { return false }
+    const mark = entry.GetString("Desktop Entry", "X-Sinty-Guest-App") else {
+        return false
+    }
+    trueValue(mark)
+}
+
+fn trueValue(value String) bool {
+    value == "true" || value == "1"
+}
+
+// Picks the hicolor directory and target size for an app icon.
+fn IconSize(width i32, height i32) i32 {
+    if width == height {
+        for size in [48, 64, 72, 96, 128, 144, 192, 256, 512] {
+            if width == size return width
+        }
+    }
+    192
+}

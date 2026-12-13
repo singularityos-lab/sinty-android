@@ -1,0 +1,112 @@
+package sinty.windows
+
+import sinty.i18n
+import std.text
+import texts
+
+// Describes each permission group once, in the order the app asks for it.
+fn DescribePermissions(permissions texts.List) texts.List {
+    var shown = texts.NewList()
+    var i = 0
+    while i < permissions.Len() {
+        const name = permissions.At(i)
+        if text.StartsWith(name, "android.permission.") {
+            const key = texts.Slice(name, 19, text.ByteLen(name))
+            const label = describe(key)
+            if label != "" && !shown.Contains(label) { shown.Append($label) }
+        }
+        i += 1
+    }
+    shown
+}
+
+fn describe(key String) String {
+    if key == "INTERNET" return i18n.Tr("Use the internet")
+    if key == "CAMERA" return i18n.Tr("Take pictures and record videos")
+    if key == "RECORD_AUDIO" return i18n.Tr("Record audio")
+    if among(key, [
+            "ACCESS_FINE_LOCATION",
+            "ACCESS_COARSE_LOCATION",
+            "ACCESS_BACKGROUND_LOCATION"
+        ]) {
+        return i18n.Tr("Know your location")
+    }
+    if among(key, [
+            "READ_CONTACTS",
+            "WRITE_CONTACTS",
+            "GET_ACCOUNTS"
+        ]) {
+        return i18n.Tr("Read and change your contacts")
+    }
+    dataAccess(key)
+}
+
+fn dataAccess(key String) String {
+    if among(key, [
+            "READ_CALENDAR",
+            "WRITE_CALENDAR"
+        ]) {
+        return i18n.Tr("Read and change your calendar")
+    }
+    if among(key, [
+            "READ_EXTERNAL_STORAGE",
+            "WRITE_EXTERNAL_STORAGE",
+            "MANAGE_EXTERNAL_STORAGE",
+            "READ_MEDIA_IMAGES",
+            "READ_MEDIA_VIDEO",
+            "READ_MEDIA_AUDIO"
+        ]) {
+        return i18n.Tr("Read and change your files")
+    }
+    if among(key, [
+            "BLUETOOTH_CONNECT",
+            "BLUETOOTH_SCAN",
+            "BLUETOOTH_ADVERTISE",
+            "NEARBY_WIFI_DEVICES"
+        ]) {
+        return i18n.Tr("Find and connect to nearby devices")
+    }
+    appAccess(key)
+}
+
+fn appAccess(key String) String {
+    if key == "POST_NOTIFICATIONS" return i18n.Tr("Show notifications")
+    if key == "REQUEST_INSTALL_PACKAGES" return i18n.Tr("Install other apps")
+    if key == "REQUEST_DELETE_PACKAGES" return i18n.Tr("Remove other apps")
+    if key == "QUERY_ALL_PACKAGES" return i18n.Tr("See the other apps you have")
+    personalAccess(key)
+}
+
+fn personalAccess(key String) String {
+    if among(key, [
+            "READ_PHONE_STATE",
+            "CALL_PHONE",
+            "READ_CALL_LOG"
+        ]) {
+        return i18n.Tr("Make and manage calls")
+    }
+    if among(key, [
+            "SEND_SMS",
+            "READ_SMS",
+            "RECEIVE_SMS"
+        ]) {
+        return i18n.Tr("Send and read messages")
+    }
+    if among(key, [
+            "BODY_SENSORS",
+            "ACTIVITY_RECOGNITION"
+        ]) {
+        return i18n.Tr("Read your activity and body sensors")
+    }
+    if key == "RECEIVE_BOOT_COMPLETED" {
+        return i18n.Tr("Start when Android starts")
+    }
+    ""
+}
+
+fn among(key String, names [String]) bool {
+    for name in names {
+        if key == name return true
+    }
+    false
+}

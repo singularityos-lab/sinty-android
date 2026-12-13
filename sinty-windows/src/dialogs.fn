@@ -1,0 +1,209 @@
+package sinty.windows
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+
+fn application(owner *void) sit.Application {
+    sit.ApplicationFrom(owner, false)
+}
+
+fn windowOf(raw *void) sit.Window { sit.WindowFrom(raw, false) }
+
+fn primary(raw *void) sit.Button {
+    sit.ButtonFrom(sinty.ObjectPointer(raw, "primary"), false)
+}
+
+fn cancel(raw *void) sit.Button {
+    sit.ButtonFrom(sinty.ObjectPointer(raw, "cancel"), false)
+}
+
+fn area(raw *void) sit.Box {
+    sit.BoxFrom(sinty.ObjectPointer(raw, "custom"), false)
+}
+
+fn contentMargins(box sit.Box, horizontal i32, top i32, bottom i32) void {
+    box.SetMarginTop(top)
+    box.SetMarginBottom(bottom)
+    box.SetMarginStart(horizontal)
+    box.SetMarginEnd(horizontal)
+}
+
+fn footer(raw *void, label String) sit.Box {
+    const row = sit.NewBox(.Horizontal, 12)
+    row.SetHalign(.Center)
+    row.SetMarginTop(8)
+    const back = sit.NewButtonWithLabel(i18n.Tr("Cancel"))
+    const mainButton = sit.NewButtonWithLabel(label)
+    mainButton.AddCssClass("suggested-action")
+    mainButton.AddCssClass("pill")
+    mainButton.SetSizeRequest(120, -1)
+    back.AddCssClass("pill")
+    back.SetSizeRequest(120, -1)
+    row.Append(back)
+    row.Append(mainButton)
+    sinty.SetObjectPointer(raw, "primary", mainButton.Pointer())
+    sinty.SetObjectPointer(raw, "cancel", back.Pointer())
+    discard back.ConnectClicked(fn() void capture(raw) {
+        windowOf(raw).Close()
+    })
+    discard mainButton.ConnectClicked(fn() void capture(raw) {
+        sinty.EmitObjectEvent(raw, "accept")
+    })
+    row
+}
+
+fn dialogKeys(raw *void) void {
+    const window = windowOf(raw)
+    const keys = sit.NewEventControllerKey()
+    keys.SetPropagationPhase(.Capture)
+    discard keys.ConnectKeyPressed(
+        fn(key u32, code u32, state u32) bool capture(raw) {
+            discard code
+            discard state
+            if key != 65307 return false
+            if !active(raw, "waiting") { windowOf(raw).Close() }
+            true
+        })
+    window.AddController(keys)
+    discard window.ConnectCloseRequest(fn() bool capture(raw) {
+        if active(raw, "waiting") return true
+        sinty.EmitObjectEvent(raw, "decline")
+        false
+    })
+}
+
+fn card(raw *void, heading String, label String) sit.Box {
+    const body = sit.NewBox(.Vertical, 0)
+    body.AddCssClass("dialog-card")
+    body.SetHexpand(true)
+    body.SetVexpand(true)
+    const title = sit.NewLabel(heading)
+    title.AddCssClass("title")
+    title.SetHalign(.Center)
+    const titlebar = sit.NewBox(.Vertical, 0)
+    titlebar.AddCssClass("dialog-titlebar")
+    titlebar.Append(title)
+    const handle = sit.NewWindowHandle()
+    handle.SetChild(titlebar)
+    body.Append(handle)
+    const content = sit.NewBox(.Vertical, 12)
+    content.AddCssClass("dialog-content")
+    contentMargins(content, 24, 24, 20)
+    const custom = sit.NewBox(.Vertical, 8)
+    sinty.SetObjectPointer(raw, "custom", custom.Pointer())
+    content.Append(custom)
+    content.Append(footer(raw, label))
+    body.Append(content)
+    body
+}
+
+fn prompt(owner *void, heading String, label String) sit.Window {
+    const native = sit.NewApplicationWindow(application(owner))
+    native.SetShowMenubar(false)
+    const raw = native.Pointer()
+    const window = windowOf(raw)
+    window.SetTitle(heading)
+    window.SetDecorated(false)
+    window.SetModal(false)
+    window.SetDefaultSize(420, -1)
+    window.AddCssClass("singularity")
+    window.AddCssClass("singularity-app")
+    window.AddCssClass("dialog")
+    const body = card(raw, heading, label)
+    const motion = sinty.NewMotionBin(body)
+    const scaled = sinty.NewScaleBin(motion.Widget)
+    const outer = sit.NewBox(.Vertical, 0)
+    contentMargins(outer, 20, 20, 20)
+    outer.Append(scaled.Custom.Widget)
+    window.SetChild(outer)
+    const shape = body.Pointer()
+    sinty.TrackBackgroundEffect(window,
+        fn() col.Vec<sit.Widget> capture(shape) {
+            var shapes = col.NewVec<sit.Widget>()
+            shapes.Push(sit.WidgetFrom(shape, false))
+            shapes
+        })
+    dialogKeys(raw)
+    window
+}
+
+fn explain(raw *void, message String) void {
+    const label = sit.NewLabel(message)
+    label.SetWrap(true)
+    label.SetMaxWidthChars(42)
+    label.SetJustify(.Center)
+    area(raw).Append(label)
+}
+
+fn installFailed(owner *void, reason String) void {
+    const window = prompt(owner, i18n.Tr("Install failed"), i18n.Tr("OK"))
+    const raw = window.Pointer()
+    cancel(raw).SetVisible(false)
+    if reason == "" {
+        explain(raw, i18n.Tr("Android reported no reason."))
+    } else {
+        explain(raw, reason)
+    }
+    sinty.OnObjectEvent(raw, "accept", fn() void capture(raw) {
+        windowOf(raw).Destroy()
+    })
+    window.Present()
+}
+
+fn dialogs(owner *void, visit fn(*void) void) void {
+    var windows = sinty.ApplicationWindows(application(owner))
+    while windows.Len() > 0 {
+        const window = windows.RemoveAt(windows.Len() - 1)
+        if active(window.Pointer(), "pending") { visit(window.Pointer()) }
+    }
+}
+
+fn watch(owner *void, window sit.Window) void {
+    const raw = window.Pointer()
+    flag(raw, "pending", true)
+    change(owner, "busy", 1.0)
+    considerIdle(owner)
+    discard window.ConnectDestroy(fn() void capture(owner, raw) {
+        closePackage(raw)
+        change(owner, "busy", -1.0)
+        considerIdle(owner)
+    })
+}
+
+fn progress(raw *void) void {
+    const box = sit.NewBox(.Horizontal, 8)
+    box.SetHalign(.Center)
+    if installing(raw) { box.SetMarginTop(4) }
+    const spinner = sit.NewSpinner()
+    spinner.SetSpinning(true)
+    box.Append(spinner)
+    const status = sit.NewLabel("")
+    status.SetWrap(true)
+    status.SetMaxWidthChars(40)
+    status.SetJustify(.Center)
+    box.Append(status)
+    area(raw).Append(box)
+    sinty.SetObjectPointer(raw, "progress", box.Pointer())
+    sinty.SetObjectPointer(raw, "spinner", spinner.Pointer())
+    sinty.SetObjectPointer(raw, "status", status.Pointer())
+}
+
+fn showStatus(raw *void, text String, failure bool) void {
+    const status = sit.LabelFrom(sinty.ObjectPointer(raw, "status"), false)
+    const spinner = sit.WidgetFrom(sinty.ObjectPointer(raw, "spinner"), false)
+    spinner.SetVisible(!failure)
+    status.SetLabel(text)
+    if failure {
+        status.AddCssClass("error")
+    } else {
+        status.RemoveCssClass("error")
+    }
+    showProgress(raw, true)
+}
+
+fn showProgress(raw *void, shown bool) void {
+    const box = sinty.ObjectPointer(raw, "progress")
+    sit.WidgetFrom(box, false).SetVisible(shown)
+}

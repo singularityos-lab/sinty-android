@@ -156,8 +156,9 @@ formats.
 
 ## Building
 
-The Foundation members build with `foundation build <member>`; `sinty-windows`
-builds with Meson against libsingularity.
+Build a workspace member with `foundation build <member>`. The desktop client
+uses SIT and `sinty.remote`. Its previous Meson project is available in
+`legacy/sinty-windows`.
 
 ## License
 

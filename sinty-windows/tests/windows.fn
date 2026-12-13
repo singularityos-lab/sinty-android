@@ -1,0 +1,55 @@
+package sinty.windows
+
+import sinty.remote
+import std.bytes
+import std.text
+
+test "package names are safe launcher arguments" {
+    expect(remote.ValidPackage("org.Example_1"))
+    for name in ["", ".app", "app.", "a/b", "a-b", "a b", "a%u", "a;"] {
+        expect(!remote.ValidPackage(name))
+    }
+}
+
+test "description keeps binary icon bytes and groups permissions" {
+    const permissions =
+        "android.permission.READ_CALENDAR\n \n " +
+        "android.permission.WRITE_CALENDAR \nunknown\n" +
+        "android.permission.CAMERA\n"
+    const data = bytes.FromText("org.app\0 \01.2\0" + permissions + "\0I\0C")
+    const details = remote.ParsePackage(data) else error { fail(error) }
+    expect(details.App.Label == "org.app")
+    expect(details.Version == "1.2")
+    expect(details.Permissions.Len() == 4)
+    const shown = DescribePermissions(details.Permissions)
+    expect(shown.Len() == 2)
+    expect(shown.At(0) == describe("READ_CALENDAR"))
+    expect(shown.At(1) == describe("CAMERA"))
+    const size = details.App.Icon.Len() else { fail("missing icon") }
+    expect(size == 3)
+}
+
+test "invalid and truncated APK descriptions fail" {
+    for value in ["bad/package\0label\0v\0\0", "org.app\0label\0v\0"] {
+        match remote.ParsePackage(bytes.FromText(value)) {
+            Ok(details): fail("accepted " + details.App.Package)
+            Err(reason): expect(reason != "")
+        }
+    }
+}
+
+test "only marked guest launchers belong to Android" {
+    const file = "sinty-virtualization.org.app.desktop"
+    const entry = DesktopEntry("org.app", "A\nExec=other", false) else reason {
+        fail(reason)
+    }
+    expect(GuestEntry(file, entry))
+    expect(!GuestEntry("org.app.desktop", entry))
+    expect(!GuestEntry(file, "[Desktop Entry]\nName=App\n"))
+    expect(text.Contains(entry, "Exec=sinty-windows --launch org.app"))
+    expect(!text.Contains(entry, "\nExec=other"))
+    expect(text.Contains(entry, "Icon=application-x-executable"))
+    expect(IconSize(72, 72) == 72)
+    expect(IconSize(48, 96) == 192)
+    expect(IconSize(56, 56) == 192)
+}

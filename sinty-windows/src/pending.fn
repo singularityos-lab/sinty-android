@@ -1,0 +1,84 @@
+package sinty.windows
+
+import sinty
+import sinty.i18n
+import sit
+import texts
+
+fn launch(owner *void, name String) void {
+    if ready(owner) {
+        linkOf(owner).Launch(name)
+        return
+    }
+    const heading = texts.Replace(i18n.Tr("Opening %s"), "%s", labelOf(name))
+    const window = prompt(owner, heading, i18n.Tr("Try Again"))
+    const raw = window.Pointer()
+    sinty.SetObjectText(raw, "package", name)
+    progress(raw)
+    guestStarting(raw)
+    sinty.OnObjectEvent(raw, "accept", fn() void capture(owner, raw) {
+        if active(raw, "failed") { startGuest(owner) }
+    })
+    watch(owner, window)
+    window.Present()
+    startGuest(owner)
+}
+
+fn guestStarting(raw *void) void {
+    if active(raw, "waiting") return
+    flag(raw, "failed", false)
+    const wanted = active(raw, "wanted")
+    if wanted {
+        showStatus(raw, i18n.Tr("Starting Android, then installing..."), false)
+    } else {
+        showStatus(raw, i18n.Tr("Starting Android..."), false)
+    }
+    if installing(raw) { primary(raw).SetLabel(i18n.Tr("Install")) }
+    primary(raw).SetSensitive(installing(raw) && !wanted)
+}
+
+fn guestReady(owner *void, raw *void) void {
+    if !installing(raw) {
+        linkOf(owner).Launch(sinty.ObjectText(raw, "package"))
+        showStatus(raw, i18n.Tr("Opening the app..."), false)
+        return
+    }
+    if active(raw, "waiting") || active(raw, "failed") return
+    if active(raw, "wanted") {
+        beginInstall(owner, raw)
+        return
+    }
+    showProgress(raw, false)
+}
+
+fn runPending(owner *void) void {
+    if !ready(owner) return
+    dialogs(owner, fn(raw *void) void capture(owner) {
+        if ready(owner) && installing(raw) { guestReady(owner, raw) }
+    })
+    dialogs(owner, fn(raw *void) void capture(owner) {
+        if ready(owner) && !installing(raw) { guestReady(owner, raw) }
+    })
+    considerIdle(owner)
+}
+
+fn guestFailed(raw *void, reason String) void {
+    flag(raw, "failed", true)
+    flag(raw, "wanted", false)
+    showStatus(raw, reason, true)
+    primary(raw).SetLabel(i18n.Tr("Try Again"))
+    primary(raw).SetSensitive(true)
+    if !installing(raw) { discard primary(raw).GrabFocus() }
+}
+
+fn failPending(owner *void, reason String) void {
+    removeTimer(owner, "deadline")
+    const message = reason + ""
+    dialogs(owner, fn(raw *void) void capture(message) {
+        guestFailed(raw, message)
+    })
+    if !active(owner, "busy") {
+        tell(owner, i18n.Tr("Android could not start"), reason)
+    }
+    wake(owner)
+}
