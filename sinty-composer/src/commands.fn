@@ -497,11 +497,12 @@ struct Display {
     }
 
     // Reports whether this display can show a layer on a plane of its own:
-    // a buffer it imported, at its own size, without a transform or a plane
-    // alpha, in a format the screen takes.
+    // a buffer it imported that fills the display at its own size, without
+    // a transform or a plane alpha, in a format the screen takes. A smaller
+    // layer moves and changes size by itself, and the window on the host
+    // could show it a frame away from the ones around it.
     fn showable(self, index u64) bool {
-        const asked = self.layers.word(index, wordAsked())
-        if asked != deviceComposition() && asked != cursorComposition() return false
+        if self.layers.word(index, wordAsked()) != deviceComposition() return false
         if self.layers.word(index, wordBuffered()) == 0 return false
         if self.layers.word(index, wordTransform()) != 0 return false
         if self.layers.word(index, wordAlpha()) != wholeOne() return false
@@ -519,8 +520,11 @@ struct Display {
         const frameTop = signedOfWord(self.layers.word(index, wordFrame() + 1))
         const frameRight = signedOfWord(self.layers.word(index, wordFrame() + 2))
         const frameBottom = signedOfWord(self.layers.word(index, wordFrame() + 3))
-        frameRight - frameLeft == signedOfWord(whole[2] - whole[0]) &&
-            frameBottom - frameTop == signedOfWord(whole[3] - whole[1])
+        if frameRight - frameLeft != signedOfWord(whole[2] - whole[0]) return false
+        if frameBottom - frameTop != signedOfWord(whole[3] - whole[1]) return false
+        frameLeft == 0 && frameTop == 0 &&
+            frameRight == signedOfWord(self.screen.Width()) &&
+            frameBottom == signedOfWord(self.screen.Height())
     }
 
     // Decides which layers get a plane of their own and which ones
@@ -530,7 +534,7 @@ struct Display {
         while position < count {
             const index = self.layers.sorted(position)
             var decided = clientComposition()
-            if self.showable(index) {
+            if self.showable(index) || self.layers.word(index, wordAsked()) == cursorComposition() {
                 decided = self.layers.word(index, wordAsked())
             }
             self.layers.set(index, wordDecided(), decided)
@@ -541,6 +545,12 @@ struct Display {
 
     fn client(self, position u64) bool {
         self.layers.word(self.layers.sorted(position), wordDecided()) == clientComposition()
+    }
+
+    // Reports whether the layer is the guest's own pointer, which no head
+    // shows: the host draws its pointer over the window already.
+    fn pointer(self, position u64) bool {
+        self.layers.word(self.layers.sorted(position), wordDecided()) == cursorComposition()
     }
 
     // Moves one layer to the client target when the decision cannot be
@@ -567,7 +577,7 @@ struct Display {
         var lowest = count
         position = 0
         while position < count {
-            if !self.client(position) {
+            if !self.client(position) && !self.pointer(position) {
                 if first < count && position > first && position < last {
                     const layer = self.layers.sorted(position)
                     self.layers.set(layer, wordDecided(), clientComposition())
@@ -667,7 +677,9 @@ struct Display {
         var position u64 = 0
         while position < count {
             const index = self.layers.sorted(position)
+            const pointer = self.pointer(position)
             position += 1
+            if pointer continue
             if self.layers.word(index, wordDecided()) != clientComposition() {
                 self.stageLayer(index)
                 continue
