@@ -1,80 +1,159 @@
 package sinty.windows
 
+import linux
 import sinty
 import sinty.collections as col
 import sinty.i18n
 import sit
+import std.format
+import std.text
 
-fn application(owner *void) sit.Application {
-    sit.ApplicationFrom(owner, false)
+/// One question or progress shown to the user, with what it waits for.
+struct promptState {
+    window sit.Window
+    primary sit.Button
+    cancel sit.Button
+    area sit.Box
+    progress Option<sit.Box>
+    spinner Option<sit.Spinner>
+    status Option<sit.Label>
+    pending bool
+    installs bool
+    waiting bool
+    wanted bool
+    failed bool
+    app String
+    apk i32
+    order u32
+    accept sinty.Handlers
+    decline sinty.Handlers
 }
 
-fn windowOf(raw *void) sit.Window { sit.WindowFrom(raw, false) }
+@threadlocal
+var prompts col.Map<promptState> = col.NewMap<promptState>()
 
-fn primary(raw *void) sit.Button {
-    sit.ButtonFrom(sinty.ObjectPointer(raw, "primary"), false)
+fn editPrompt(id u64, change fn(&promptState) void) void {
+    const key = format.U64(id)
+    prompts.Edit(fn(&open col.Map<promptState>) void capture(key, change) { discard open.Edit(key, change) })
 }
 
-fn cancel(raw *void) sit.Button {
-    sit.ButtonFrom(sinty.ObjectPointer(raw, "cancel"), false)
+fn windowOf(id u64) Option<sit.Window> {
+    var found Option<sit.Window> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&found) { found = .Some(prompt.window) })
+    found
 }
 
-fn area(raw *void) sit.Box {
-    sit.BoxFrom(sinty.ObjectPointer(raw, "custom"), false)
+fn primary(id u64) Option<sit.Button> {
+    var found Option<sit.Button> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&found) { found = .Some(prompt.primary) })
+    found
 }
 
-fn contentMargins(box sit.Box, horizontal i32, top i32, bottom i32) void {
+fn cancel(id u64) Option<sit.Button> {
+    var found Option<sit.Button> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&found) { found = .Some(prompt.cancel) })
+    found
+}
+
+fn area(id u64) Option<sit.Box> {
+    var found Option<sit.Box> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&found) { found = .Some(prompt.area) })
+    found
+}
+
+fn installing(id u64) bool {
+    var on = false
+    editPrompt(id, fn(&prompt promptState) void capture(&on) { on = prompt.installs })
+    on
+}
+
+fn waiting(id u64) bool {
+    var on = false
+    editPrompt(id, fn(&prompt promptState) void capture(&on) { on = prompt.waiting })
+    on
+}
+
+fn wanted(id u64) bool {
+    var on = false
+    editPrompt(id, fn(&prompt promptState) void capture(&on) { on = prompt.wanted })
+    on
+}
+
+fn failed(id u64) bool {
+    var on = false
+    editPrompt(id, fn(&prompt promptState) void capture(&on) { on = prompt.failed })
+    on
+}
+
+fn setPrimary(id u64, label String, sensitive bool) void {
+    const button = primary(id) else { return }
+    if label != "" { button.SetLabel(label) }
+    button.SetSensitive(sensitive)
+}
+
+fn closePrompt(id u64) void {
+    const window = windowOf(id) else { return }
+    window.Destroy()
+}
+
+fn margins(box sit.Box, horizontal i32, top i32, bottom i32) void {
     box.SetMarginTop(top)
     box.SetMarginBottom(bottom)
     box.SetMarginStart(horizontal)
     box.SetMarginEnd(horizontal)
 }
 
-fn footer(raw *void, label String) sit.Box {
-    const row = sit.NewBox(.Horizontal, 12)
-    row.SetHalign(.Center)
-    row.SetMarginTop(8)
-    const back = sit.NewButtonWithLabel(i18n.Tr("Cancel"))
-    const mainButton = sit.NewButtonWithLabel(label)
-    mainButton.AddCssClass("suggested-action")
-    mainButton.AddCssClass("pill")
-    mainButton.SetSizeRequest(120, -1)
-    back.AddCssClass("pill")
-    back.SetSizeRequest(120, -1)
-    row.Append(back)
-    row.Append(mainButton)
-    sinty.SetObjectPointer(raw, "primary", mainButton.Pointer())
-    sinty.SetObjectPointer(raw, "cancel", back.Pointer())
-    discard back.ConnectClicked(fn() void capture(raw) {
-        windowOf(raw).Close()
+fn answer(id u64, accepted bool) void {
+    var handlers Option<sinty.HandlerBatch> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(accepted, &handlers) {
+        handlers = .Some(if accepted { prompt.accept.Take() } else { prompt.decline.Take() })
     })
-    discard mainButton.ConnectClicked(fn() void capture(raw) {
-        sinty.EmitObjectEvent(raw, "accept")
-    })
-    row
+    const batch = handlers else { return }
+    batch.Call()
 }
 
-fn dialogKeys(raw *void) void {
-    const window = windowOf(raw)
+fn onAccept(id u64, $handler fn() void) void {
+    var given Option<fn() void> = .Some($handler)
+    editPrompt(id, fn(&prompt promptState) void capture(&given) {
+        const run = replace given with .None else { return }
+        discard prompt.accept.Add($run)
+    })
+}
+
+fn onDecline(id u64, $handler fn() void) void {
+    var given Option<fn() void> = .Some($handler)
+    editPrompt(id, fn(&prompt promptState) void capture(&given) {
+        const run = replace given with .None else { return }
+        discard prompt.decline.Add($run)
+    })
+}
+
+fn dialogKeys(id u64, window sit.Window) void {
     const keys = sit.NewEventControllerKey()
     keys.SetPropagationPhase(.Capture)
-    discard keys.ConnectKeyPressed(
-        fn(key u32, code u32, state u32) bool capture(raw) {
-            discard code
-            discard state
-            if key != 65307 return false
-            if !active(raw, "waiting") { windowOf(raw).Close() }
-            true
-        })
+    discard keys.OnKeyPressed(fn(key u32, code u32, modifiers u32) bool capture(id, window) {
+        discard code
+        discard modifiers
+        if key != 65307 return false
+        if !waiting(id) { window.Close() }
+        true
+    })
     window.AddController(keys)
-    discard window.ConnectCloseRequest(fn() bool capture(raw) {
-        if active(raw, "waiting") return true
-        sinty.EmitObjectEvent(raw, "decline")
+    discard window.OnCloseRequest(fn() bool capture(id) {
+        if waiting(id) return true
+        answer(id, false)
         false
     })
 }
 
-fn card(raw *void, heading String, label String) sit.Box {
+fn pillButton(label String) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    button.SetSizeRequest(120, -1)
+    button
+}
+
+fn card(heading String, custom sit.Box, back sit.Button, main sit.Button) sit.Box {
     const body = sit.NewBox(.Vertical, 0)
     body.AddCssClass("dialog-card")
     body.SetHexpand(true)
@@ -90,20 +169,24 @@ fn card(raw *void, heading String, label String) sit.Box {
     body.Append(handle)
     const content = sit.NewBox(.Vertical, 12)
     content.AddCssClass("dialog-content")
-    contentMargins(content, 24, 24, 20)
-    const custom = sit.NewBox(.Vertical, 8)
-    sinty.SetObjectPointer(raw, "custom", custom.Pointer())
+    margins(content, 24, 24, 20)
     content.Append(custom)
-    content.Append(footer(raw, label))
+    const row = sit.NewBox(.Horizontal, 12)
+    row.SetHalign(.Center)
+    row.SetMarginTop(8)
+    row.Append(back)
+    row.Append(main)
+    content.Append(row)
     body.Append(content)
     body
 }
 
-fn prompt(owner *void, heading String, label String) sit.Window {
-    const native = sit.NewApplicationWindow(application(owner))
+/// Builds a window with a question; it is shown when its content is complete.
+fn newPrompt(heading String, label String) u64 {
+    const application = sinty.DefaultApplication() else { return 0 }
+    const native = sit.NewApplicationWindow(application)
     native.SetShowMenubar(false)
-    const raw = native.Pointer()
-    const window = windowOf(raw)
+    const window = native.AsWindow() else { return 0 }
     window.SetTitle(heading)
     window.SetDecorated(false)
     window.SetModal(false)
@@ -111,71 +194,122 @@ fn prompt(owner *void, heading String, label String) sit.Window {
     window.AddCssClass("singularity")
     window.AddCssClass("singularity-app")
     window.AddCssClass("dialog")
-    const body = card(raw, heading, label)
+    const custom = sit.NewBox(.Vertical, 8)
+    const back = pillButton(i18n.Tr("Cancel"))
+    const accept = pillButton(label)
+    accept.AddCssClass("suggested-action")
+    const body = card(heading, custom, back, accept)
     const motion = sinty.NewMotionBin(body)
     const scaled = sinty.NewScaleBin(motion.Widget)
     const outer = sit.NewBox(.Vertical, 0)
-    contentMargins(outer, 20, 20, 20)
+    margins(outer, 20, 20, 20)
     outer.Append(scaled.Custom.Widget)
     window.SetChild(outer)
-    const shape = body.Pointer()
-    sinty.TrackBackgroundEffect(window,
-        fn() col.Vec<sit.Widget> capture(shape) {
-            var shapes = col.NewVec<sit.Widget>()
-            shapes.Push(sit.WidgetFrom(shape, false))
-            shapes
+    const shape = body.AsWidget()
+    sinty.TrackBackgroundEffect(window, fn() col.Vec<sit.WidgetRef> capture(shape) {
+        var shapes = col.NewVec<sit.WidgetRef>()
+        shapes.Push(shape)
+        shapes
+    })
+    const id = sinty.NewStateId()
+    prompts.Edit(fn(&open col.Map<promptState>) void capture(id, window, accept, back, custom) {
+        open.Set(format.U64(id), promptState {
+            window = window primary = accept cancel = back area = custom progress = .None spinner = .None
+            status = .None pending = false installs = false waiting = false wanted = false failed = false app = ""
+            apk = -1 order = 0 accept = sinty.NewHandlers() decline = sinty.NewHandlers()
         })
-    dialogKeys(raw)
-    window
+    })
+    discard back.OnClicked(fn() void capture(window) { window.Close() })
+    discard accept.OnClicked(fn() void capture(id) { answer(id, true) })
+    discard window.OnDestroy(fn() void capture(id) { promptClosed(id) })
+    dialogKeys(id, window)
+    id
 }
 
-fn explain(raw *void, message String) void {
+fn promptClosed(id u64) void {
+    var pending = false
+    var apk = -1
+    editPrompt(id, fn(&prompt promptState) void capture(&pending, &apk) {
+        pending = prompt.pending
+        apk = prompt.apk
+    })
+    if apk >= 0 { linux.CloseDescriptor(apk) }
+    prompts.Edit(fn(&open col.Map<promptState>) void capture(id) { discard open.Remove(format.U64(id)) })
+    var asked = false
+    program.Edit(fn(&state programState) void capture(id, pending, &asked) {
+        match state.question {
+            Some(question): { asked = question == id }
+            None: {}
+        }
+        if asked { state.question = .None }
+        if !pending return
+        state.busy -= 1
+        var index = state.prompts.Len() - 1
+        while index >= 0 {
+            var same = false
+            state.prompts.Visit(index, fn(prompt u64) void capture(id, &same) { same = prompt == id })
+            if same { discard state.prompts.RemoveAt(index) }
+            index -= 1
+        }
+    })
+    if pending { considerIdle() }
+}
+
+fn explain(id u64, message String) void {
+    const box = area(id) else { return }
     const label = sit.NewLabel(message)
     label.SetWrap(true)
     label.SetMaxWidthChars(42)
     label.SetJustify(.Center)
-    area(raw).Append(label)
+    box.Append(label)
 }
 
-fn installFailed(owner *void, reason String) void {
-    const window = prompt(owner, i18n.Tr("Install failed"), i18n.Tr("OK"))
-    const raw = window.Pointer()
-    cancel(raw).SetVisible(false)
-    if reason == "" {
-        explain(raw, i18n.Tr("Android reported no reason."))
-    } else {
-        explain(raw, reason)
-    }
-    sinty.OnObjectEvent(raw, "accept", fn() void capture(raw) {
-        windowOf(raw).Destroy()
-    })
+fn showPrompt(id u64) void {
+    const window = windowOf(id) else { return }
     window.Present()
 }
 
-fn dialogs(owner *void, visit fn(*void) void) void {
-    var windows = sinty.ApplicationWindows(application(owner))
-    while windows.Len() > 0 {
-        const window = windows.RemoveAt(windows.Len() - 1)
-        if active(window.Pointer(), "pending") { visit(window.Pointer()) }
+fn installFailed(reason String) void {
+    const id = newPrompt(i18n.Tr("Install failed"), i18n.Tr("OK"))
+    match cancel(id) {
+        Some(button): button.SetVisible(false)
+        None: {}
+    }
+    explain(id, if reason == "" { i18n.Tr("Android reported no reason.") } else { text.Copy(reason) })
+    onAccept(id, fn() void capture(id) { closePrompt(id) })
+    showPrompt(id)
+}
+
+/// Visits the prompts that wait for Android. A visit may close the one it is given.
+fn eachPrompt(visit fn(u64) void) void {
+    var ids = program.With(fn(state programState) col.Vec<u64> {
+        var open = col.NewVec<u64>()
+        state.prompts.Each(fn(index i32, id u64) void capture(&open) {
+            discard index
+            open.Push(id)
+        })
+        open
+    })
+    while true {
+        const id = ids.Pop() else { break }
+        visit(id)
     }
 }
 
-fn watch(owner *void, window sit.Window) void {
-    const raw = window.Pointer()
-    flag(raw, "pending", true)
-    change(owner, "busy", 1.0)
-    considerIdle(owner)
-    discard window.ConnectDestroy(fn() void capture(owner, raw) {
-        closePackage(raw)
-        change(owner, "busy", -1.0)
-        considerIdle(owner)
+fn watch(id u64) void {
+    editPrompt(id, fn(&prompt promptState) void { prompt.pending = true })
+    program.Edit(fn(&state programState) void capture(id) {
+        state.prompts.Push(id)
+        state.busy += 1
     })
+    considerIdle()
 }
 
-fn progress(raw *void) void {
+fn addProgress(id u64) void {
+    const parent = area(id) else { return }
     const box = sit.NewBox(.Horizontal, 8)
     box.SetHalign(.Center)
-    if installing(raw) { box.SetMarginTop(4) }
+    if installing(id) { box.SetMarginTop(4) }
     const spinner = sit.NewSpinner()
     spinner.SetSpinning(true)
     box.Append(spinner)
@@ -184,26 +318,36 @@ fn progress(raw *void) void {
     status.SetMaxWidthChars(40)
     status.SetJustify(.Center)
     box.Append(status)
-    area(raw).Append(box)
-    sinty.SetObjectPointer(raw, "progress", box.Pointer())
-    sinty.SetObjectPointer(raw, "spinner", spinner.Pointer())
-    sinty.SetObjectPointer(raw, "status", status.Pointer())
+    parent.Append(box)
+    editPrompt(id, fn(&prompt promptState) void capture(box, spinner, status) {
+        prompt.progress = .Some(box)
+        prompt.spinner = .Some(spinner)
+        prompt.status = .Some(status)
+    })
 }
 
-fn showStatus(raw *void, text String, failure bool) void {
-    const status = sit.LabelFrom(sinty.ObjectPointer(raw, "status"), false)
-    const spinner = sit.WidgetFrom(sinty.ObjectPointer(raw, "spinner"), false)
+fn showStatus(id u64, message String, failure bool) void {
+    var foundStatus Option<sit.Label> = .None
+    var foundSpinner Option<sit.Spinner> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&foundStatus, &foundSpinner) {
+        foundStatus = prompt.status
+        foundSpinner = prompt.spinner
+    })
+    const status = foundStatus else { return }
+    const spinner = foundSpinner else { return }
     spinner.SetVisible(!failure)
-    status.SetLabel(text)
+    status.SetLabel(message)
     if failure {
         status.AddCssClass("error")
     } else {
         status.RemoveCssClass("error")
     }
-    showProgress(raw, true)
+    showProgress(id, true)
 }
 
-fn showProgress(raw *void, shown bool) void {
-    const box = sinty.ObjectPointer(raw, "progress")
-    sit.WidgetFrom(box, false).SetVisible(shown)
+fn showProgress(id u64, shown bool) void {
+    var found Option<sit.Box> = .None
+    editPrompt(id, fn(&prompt promptState) void capture(&found) { found = prompt.progress })
+    const box = found else { return }
+    box.SetVisible(shown)
 }

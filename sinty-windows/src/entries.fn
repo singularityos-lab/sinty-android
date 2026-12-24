@@ -1,7 +1,7 @@
 package sinty.windows
 
+import keyfile
 import sinty.remote
-import sit.glib
 import std.text
 
 fn launcherPrefix() String {
@@ -16,29 +16,28 @@ fn DesktopEntry(
 ) Result<String, String> {
     if !remote.ValidPackage(name) return .Err("invalid Android package")
     const id = launcherPrefix() + name
-    const entry = glib.NewKeyFile()
-    const group = "Desktop Entry"
-    entry.SetString(group, "Type", "Application")
-    entry.SetString(group, "Name", label)
-    entry.SetString(group, "Exec", "sinty-windows --launch " + name)
-    var icon = "application-x-executable"
-    if hasIcon { icon = id + "" }
-    entry.SetString(group, "Icon", icon)
-    entry.SetString(group, "StartupWMClass", id)
-    entry.SetString(group, "Categories", "Android;")
-    entry.SetString(group, "X-Sinty-Guest-App", "true")
-    .Ok(entry.ToData())
+    var entry = keyfile.New()
+    const icon = if hasIcon { id + "" } else { "application-x-executable" }
+    const fields = [
+        "Type", "Application", "Name", text.Copy(label), "Exec", "sinty-windows --launch " + name, "Icon", icon,
+        "StartupWMClass", id, "Categories", "Android;", "X-Sinty-Guest-App", "true"
+    ]
+    var i usize = 0
+    while i < 14 {
+        entry.SetString("Desktop Entry", fields[i], fields[i + 1]) else problem {
+            return .Err(text.Copy(problem.Message))
+        }
+        i += 2
+    }
+    .Ok(entry.Text())
 }
 
 // Recognizes entries the guest launcher can remove when an app disappears.
 fn GuestEntry(file String, contents String) bool {
     if !text.StartsWith(file, launcherPrefix()) return false
     if !text.EndsWith(file, ".desktop") return false
-    const entry = glib.NewKeyFile()
-    entry.LoadFromData(contents, 0) else { return false }
-    const mark = entry.GetString("Desktop Entry", "X-Sinty-Guest-App") else {
-        return false
-    }
+    const entry = keyfile.Parse(contents, keyfile.NoFlags()) else { return false }
+    const mark = entry.String("Desktop Entry", "X-Sinty-Guest-App") else { return false }
     trueValue(mark)
 }
 

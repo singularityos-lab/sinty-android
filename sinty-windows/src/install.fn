@@ -5,35 +5,27 @@ import sinty
 import sinty.i18n
 import sinty.remote
 import sit
-import sit.display
-import sit.glib
 import std.bytes
+import std.text
 import texts
 
-fn installing(raw *void) bool { active(raw, "install") }
-
-fn iconFor(data bytes.Bytes) Option<sit.Image> {
-    const n = data.Len() else { return .None }
-    if n == 0 return .None
-    const block = glib.NewNativeBytes(data) else { return .None }
-    const texture = display.NewTextureFromNativeBytes(block) else {
-        return .None
+fn iconFor(data bytes.Bytes) sit.Image {
+    const size = data.Len() else { return sit.NewImageFromIconName("application-x-executable") }
+    if size == 0 return sit.NewImageFromIconName("application-x-executable")
+    const texture = sit.NewTextureFromBytes(data) else {
+        return sit.NewImageFromIconName("application-x-executable")
     }
-    .Some(sit.NewImageFromPaintable(texture))
+    sit.NewImageFromPaintable(texture)
 }
 
-fn installDetails(raw *void, details remote.PackageDetails) void {
-    const box = area(raw)
-    const icon = match iconFor(details.App.Icon) {
-        Some(shown): shown
-        None: sit.NewImageFromIconName("application-x-executable")
-    }
+fn installDetails(id u64, details remote.PackageDetails) void {
+    const box = area(id) else { return }
+    const icon = iconFor(details.App.Icon)
     icon.SetPixelSize(64)
     box.Append(icon)
-    var label = details.App.Package + ""
+    var label = text.Copy(details.App.Package)
     if details.Version != "" {
-        const version = texts.Replace(i18n.Tr("Version %s"), "%s",
-            details.Version)
+        const version = texts.Replace(i18n.Tr("Version %s"), "%s", details.Version)
         label = version + " · " + details.App.Package
     }
     const name = sit.NewLabel(label)
@@ -59,89 +51,121 @@ fn installDetails(raw *void, details remote.PackageDetails) void {
     box.Append(scroll)
 }
 
-fn closePackage(raw *void) void {
-    const fd = i32.From(sinty.ObjectNumber(raw, "apk", -1.0)) else { return }
-    if fd >= 0 { linux.CloseDescriptor(fd) }
-    sinty.ForgetObjectData(raw, "apk")
+/// Asks before a package file goes to Android.
+fn install(path String) void {
+    program.Edit(fn(&state programState) void { state.busy += 1 })
+    const file = text.Copy(path)
+    remote.ReadPackage(path, fn(answer remote.PackageAnswer) void capture($file) {
+        match answer {
+            Details(details): askInstall(file, details)
+            Refused(reason): installFailed(reason)
+        }
+        program.Edit(fn(&state programState) void { state.busy -= 1 })
+        considerIdle()
+        wake()
+    })
 }
 
-fn install(owner *void, path String) void {
-    const details = remote.ReadPackage(path) else e {
-        installFailed(owner, e)
+fn askInstall(path String, details remote.PackageDetails) void {
+    const fd = linux.OpenToRead(path) else problem {
+        installFailed(linux.Describe(problem))
         return
     }
-    const fd = linux.OpenToRead(path) else e {
-        installFailed(owner, linux.Describe(e))
-        return
-    }
-    const title = texts.Replace(i18n.Tr("Install %s?"), "%s", details.App.Label)
-    const window = prompt(owner, title, i18n.Tr("Install"))
-    const raw = window.Pointer()
-    flag(raw, "install", true)
-    sinty.SetObjectNumber(raw, "apk", f64.From(fd))
-    installDetails(raw, details)
-    progress(raw)
-    guestStarting(raw)
-    sinty.OnObjectEvent(raw, "accept", fn() void capture(owner, raw) {
-        if active(raw, "waiting") return
-        flag(raw, "wanted", true)
-        if active(raw, "failed") {
-            startGuest(owner)
+    const id = newPrompt(texts.Replace(i18n.Tr("Install %s?"), "%s", details.App.Label), i18n.Tr("Install"))
+    editPrompt(id, fn(&prompt promptState) void capture(fd) {
+        prompt.installs = true
+        prompt.apk = fd
+    })
+    installDetails(id, details)
+    addProgress(id)
+    guestStarting(id)
+    onAccept(id, fn() void capture(id) {
+        if waiting(id) return
+        editPrompt(id, fn(&prompt promptState) void { prompt.wanted = true })
+        if failed(id) {
+            startGuest()
             return
         }
-        if !ready(owner) {
-            guestStarting(raw)
+        if !ready() {
+            guestStarting(id)
             return
         }
-        beginInstall(owner, raw)
+        beginInstall(id)
     })
-    watch(owner, window)
-    discard primary(raw).GrabFocus()
-    window.Present()
-    if ready(owner) {
-        guestReady(owner, raw)
+    watch(id)
+    match primary(id) {
+        Some(button): { discard button.GrabFocus() }
+        None: {}
+    }
+    showPrompt(id)
+    if ready() {
+        guestReady(id)
         return
     }
-    startGuest(owner)
+    startGuest()
 }
 
-fn beginInstall(owner *void, raw *void) void {
-    if active(raw, "waiting") || !ready(owner) return
-    const fd = i32.From(sinty.ObjectNumber(raw, "apk", -1.0)) else { return }
-    linkOf(owner).Install(fd) else reason {
-        windowOf(raw).Destroy()
-        installFailed(owner, reason)
+fn setClosable(id u64, closable bool) void {
+    match cancel(id) {
+        Some(button): button.SetVisible(closable)
+        None: {}
+    }
+    match windowOf(id) {
+        Some(window): window.SetDeletable(closable)
+        None: {}
+    }
+}
+
+fn beginInstall(id u64) void {
+    const link = linkOf() else { return }
+    if waiting(id) || !link.Ready() return
+    var apk = -1
+    editPrompt(id, fn(&prompt promptState) void capture(&apk) { apk = prompt.apk })
+    link.Install(apk) else reason {
+        closePrompt(id)
+        installFailed(reason)
         return
     }
-    change(owner, "sent", 1.0)
-    sinty.SetObjectNumber(raw, "order", sinty.ObjectNumber(owner, "sent", 0.0))
-    flag(raw, "waiting", true)
-    primary(raw).SetSensitive(false)
-    cancel(raw).SetVisible(false)
-    windowOf(raw).SetDeletable(false)
-    showStatus(raw, i18n.Tr("Installing..."), false)
-}
-
-fn installed(owner *void, done bool, reason String) void {
-    change(owner, "completed", 1.0)
-    const id = value(owner, "completed")
-    dialogs(owner, fn(raw *void) void capture(id) {
-        if active(raw, "waiting") && value(raw, "order") == id {
-            windowOf(raw).Destroy()
-        }
+    var order u32 = 0
+    program.Edit(fn(&state programState) void capture(&order) {
+        state.sent += 1
+        order = state.sent
     })
-    if !done { installFailed(owner, reason) }
+    editPrompt(id, fn(&prompt promptState) void capture(order) {
+        prompt.order = order
+        prompt.waiting = true
+    })
+    setPrimary(id, "", false)
+    setClosable(id, false)
+    showStatus(id, i18n.Tr("Installing..."), false)
 }
 
-fn disconnected(owner *void) void {
-    sinty.ForgetObjectData(owner, "sent")
-    sinty.ForgetObjectData(owner, "completed")
-    dialogs(owner, fn(raw *void) void {
-        if active(raw, "waiting") {
-            flag(raw, "waiting", false)
-            cancel(raw).SetVisible(true)
-            windowOf(raw).SetDeletable(true)
+fn installed(result remote.InstallResult) void {
+    var order u32 = 0
+    program.Edit(fn(&state programState) void capture(&order) {
+        state.completed += 1
+        order = state.completed
+    })
+    eachPrompt(fn(id u64) void capture(order) {
+        var same = false
+        editPrompt(id, fn(&prompt promptState) void capture(order, &same) {
+            same = prompt.waiting && prompt.order == order
+        })
+        if same { closePrompt(id) }
+    })
+    if !result.Done { installFailed(result.Reason) }
+}
+
+fn disconnected() void {
+    program.Edit(fn(&state programState) void {
+        state.sent = 0
+        state.completed = 0
+    })
+    eachPrompt(fn(id u64) void {
+        if waiting(id) {
+            editPrompt(id, fn(&prompt promptState) void { prompt.waiting = false })
+            setClosable(id, true)
         }
-        guestFailed(raw, i18n.Tr("Android stopped while it was starting."))
+        guestFailed(id, i18n.Tr("Android stopped while it was starting."))
     })
 }

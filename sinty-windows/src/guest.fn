@@ -1,194 +1,192 @@
 package sinty.windows
 
-import sinty
 import sinty.i18n
 import sinty.remote
 import sit
-import sit.glib
-import std.collections
+import sit.gio
 import texts
 
-fn flag(owner *void, key String, on bool) void {
-    sinty.SetObjectNumber(owner, key, 1.0 if on else 0.0)
-}
-
-fn active(owner *void, key String) bool {
-    sinty.ObjectNumber(owner, key, 0.0) != 0.0
-}
-
-fn value(owner *void, key String) u32 {
-    const n = u32.From(sinty.ObjectNumber(owner, key, 0.0)) else { return 0 }
-    n
-}
-
-fn change(owner *void, key String, step f64) void {
-    const prior = sinty.ObjectNumber(owner, key, 0.0)
-    sinty.SetObjectNumber(owner, key, prior + step)
-}
-
-fn removeTimer(owner *void, key String) void {
-    const id = value(owner, key)
-    if id != 0 { discard glib.SourceRemove(id) }
-    sinty.ForgetObjectData(owner, key)
-}
-
-fn linked(owner *void) bool { sinty.ObjectHas(owner, "guest-link") }
-
-fn linkOf(owner *void) remote.GuestLink {
-    remote.GuestLinkFrom(sinty.ObjectPointer(owner, "guest-link"))
-}
-
-fn ready(owner *void) bool { linked(owner) && linkOf(owner).Ready() }
-
-fn running(owner *void) bool { sinty.ObjectHas(owner, "machine") }
-
-fn machineOf(owner *void) remote.GuestMachine {
-    remote.GuestMachineFrom(sinty.ObjectPointer(owner, "machine"))
-}
-
-fn wake(owner *void) void { sinty.EmitObjectEvent(owner, "wake") }
-
-fn machineStopped(owner *void) void {
-    const waiting = active(owner, "deadline")
-    flag(owner, "stopping", false)
-    removeTimer(owner, "idle")
-    sinty.ForgetObjectData(owner, "machine")
-    if linked(owner) { linkOf(owner).Stop() }
-    if waiting {
-        failPending(owner, i18n.Tr("Android stopped while it was starting."))
+fn machineStopped() void {
+    var waiting = false
+    var idle u32 = 0
+    program.Edit(fn(&state programState) void capture(&waiting, &idle) {
+        waiting = state.deadline != 0
+        idle = state.idle
+        state.idle = 0
+        state.stopping = false
+        state.machine = .None
+    })
+    cancelTimer(idle)
+    match linkOf() {
+        Some(link): link.Stop()
+        None: {}
     }
-    wake(owner)
+    if waiting { failPending(i18n.Tr("Android stopped while it was starting.")) }
+    wake()
 }
 
-fn idle(owner *void) bool {
-    linked(owner) && running(owner) && !active(owner, "stopping") &&
-        !active(owner, "shown") && !active(owner, "busy") &&
-        !active(owner, "recording")
+fn idle() bool {
+    program.With(fn(state programState) bool {
+        state.link.IsSome() && state.machine.IsSome() && !state.stopping && state.shown == 0 && state.busy == 0 &&
+            !state.recording
+    })
 }
 
-fn considerIdle(owner *void) void {
-    removeTimer(owner, "idle")
-    if !idle(owner) return
-    const id = glib.TimeoutAddSecondsFull(0, 300, fn() bool capture(owner) {
-        sinty.ForgetObjectData(owner, "idle")
-        if idle(owner) {
-            flag(owner, "stopping", true)
-            machineOf(owner).ShutDown(linkOf(owner), 60)
+/// Seconds without a window after which Android goes to rest.
+fn restDelay() u32 { 30 }
+
+fn considerIdle() void {
+    var waiting u32 = 0
+    program.Edit(fn(&state programState) void capture(&waiting) {
+        waiting = state.idle
+        state.idle = 0
+    })
+    cancelTimer(waiting)
+    if !idle() {
+        rest(false)
+        return
+    }
+    const source = sit.AddTimeoutSeconds(sit.PriorityDefault(), restDelay(), fn() bool {
+        program.Edit(fn(&state programState) void { state.idle = 0 })
+        if idle() { rest(true) }
+        false
+    })
+    program.Edit(fn(&state programState) void capture(source) { state.idle = source })
+}
+
+/// Puts Android to rest, when it gives its memory back and waits without taking processor time, or wakes it. The next
+/// app opens at once, with no start to wait for.
+fn rest(resting bool) void {
+    const link = linkOf() else { return }
+    var changed = false
+    program.Edit(fn(&state programState) void capture(resting, &changed) {
+        changed = state.resting != resting
+        state.resting = resting
+    })
+    if changed { link.Rest(resting) }
+}
+
+/// Seconds Android has to start.
+fn startPatience() u32 { 360 }
+
+fn watchDeadline() void {
+    if program.With(fn(state programState) bool { state.deadline != 0 }) return
+    const source = sit.AddTimeoutSeconds(sit.PriorityDefault(), startPatience(), fn() bool {
+        program.Edit(fn(&state programState) void { state.deadline = 0 })
+        failPending(texts.Replace(i18n.Tr("Android did not start within %u minutes."), "%u", "6"))
+        match machineOf() {
+            Some(machine): machine.Stop()
+            None: {}
         }
         false
     })
-    sinty.SetObjectNumber(owner, "idle", f64.From(id))
+    program.Edit(fn(&state programState) void capture(source) { state.deadline = source })
 }
 
-fn deadline(owner *void) void {
-    if active(owner, "deadline") return
-    const id = glib.TimeoutAddSecondsFull(0, 360, fn() bool capture(owner) {
-        sinty.ForgetObjectData(owner, "deadline")
-        const message = i18n.Tr("Android did not start within %u minutes.")
-        failPending(owner, texts.Replace(message, "%u", "6"))
-        if running(owner) { machineOf(owner).Stop() }
-        false
+fn cancelDeadline() void {
+    var source u32 = 0
+    program.Edit(fn(&state programState) void capture(&source) {
+        source = state.deadline
+        state.deadline = 0
     })
-    sinty.SetObjectNumber(owner, "deadline", f64.From(id))
+    cancelTimer(source)
 }
 
-fn stoppedStarting(owner *void, reason String) void {
-    flag(owner, "starting", false)
+fn stoppedStarting(reason String) void {
+    program.Edit(fn(&state programState) void { state.starting = false })
     if reason != "" {
-        glib.Warning("sinty-windows", reason)
-        if active(owner, "deadline") {
-            const message = i18n.Tr("Android could not start: %s")
-            failPending(owner, texts.Replace(message, "%s", reason))
+        gio.Warning("sinty-windows", reason)
+        if program.With(fn(state programState) bool { state.deadline != 0 }) {
+            failPending(texts.Replace(i18n.Tr("Android could not start: %s"), "%s", reason))
         }
     }
-    wake(owner)
+    wake()
 }
 
-fn startGuest(owner *void) void {
-    if ready(owner) {
-        runPending(owner)
+fn startGuest() void {
+    if ready() {
+        rest(false)
+        runPending()
         return
     }
-    dialogs(owner, fn(window *void) void { guestStarting(window) })
-    deadline(owner)
-    if active(owner, "starting") || active(owner, "stopping") || linked(owner) {
-        return
-    }
-    if running(owner) {
-        serve(owner, remote.HeadsPath()) else e {
-            stoppedStarting(owner, e)
+    eachPrompt(fn(id u64) void { guestStarting(id) })
+    watchDeadline()
+    if linked() || program.With(fn(state programState) bool { state.starting || state.stopping }) return
+    if machineOf().IsSome() {
+        serve(remote.HeadsPath()) else reason {
+            stoppedStarting(reason)
             return
         }
         return
     }
-    const path = match remote.AndroidMachine() {
-        Some(found): found
-        None: {
-            removeExcept(texts.NewList())
-            const text = i18n.Tr(
-                "Android is not installed. Get it from the Store.")
-            failPending(owner, text)
-            return
-        }
-    }
-    flag(owner, "starting", true)
-    const machine = remote.StartAndroid(path) else e {
-        stoppedStarting(owner, e)
+    const path = remote.AndroidMachine() else {
+        removeExcept(texts.NewList())
+        failPending(i18n.Tr("Android is not installed. Get it from the Store."))
         return
     }
-    sinty.SetObjectReference(owner, "machine", machine.Pointer())
-    machine.OnStopped(fn(status i32) void capture(owner) {
+    program.Edit(fn(&state programState) void { state.starting = true })
+    const machine = remote.StartAndroid(path) else reason {
+        stoppedStarting(reason)
+        return
+    }
+    program.Edit(fn(&state programState) void capture(machine) { state.machine = .Some(machine) })
+    machine.OnStopped(fn(status i32) void {
         discard status
-        machineStopped(owner)
+        machineStopped()
     })
-    machine.WaitForHeads(fn(reason String) void capture(owner) {
+    machine.WaitForHeads(fn(reason String) void {
         if reason != "" {
-            stoppedStarting(owner, reason)
+            stoppedStarting(reason)
             return
         }
-        serve(owner, remote.HeadsPath()) else e {
-            stoppedStarting(owner, e)
+        serve(remote.HeadsPath()) else problem {
+            stoppedStarting(problem)
             return
         }
-        stoppedStarting(owner, "")
+        stoppedStarting("")
     })
 }
 
-fn serve(owner *void, path String) Result<void, String> {
+fn serve(path String) Result<void, String> {
     const link = remote.NewGuestLink(path)
-    link.OnHead(fn(session remote.GuestSession) void capture(owner) {
-        openHead(owner, session.Retain())
-        dialogs(owner, fn(window *void) void {
-                if !installing(window) { windowOf(window).Destroy() }
-            })
+    link.OnHead(fn(session remote.GuestSession) void {
+        openHead(session)
+        eachPrompt(fn(id u64) void {
+            if !installing(id) { closePrompt(id) }
+        })
     })
-    link.OnApps(fn(&apps collections.Queue<own remote.GuestApp>) void {
-        updateApps(&apps)
+    link.OnApps(fn(list remote.GuestAppList) void { updateApps(list) })
+    link.OnReady(fn() void {
+        cancelDeadline()
+        runPending()
     })
-    link.OnReady(fn() void capture(owner) {
-        removeTimer(owner, "deadline")
-        runPending(owner)
+    link.OnInstalled(fn(result remote.InstallResult) void { installed(result) })
+    link.OnMicrophone(fn(wanted bool) void {
+        program.Edit(fn(&state programState) void capture(wanted) { state.recording = wanted })
+        considerIdle()
+        if wanted { readMicrophone(true) }
     })
-    link.OnInstalled(fn(done bool, reason String) void capture(owner) {
-        installed(owner, done, reason)
+    link.OnClosed(fn(reason String) void {
+        if reason != "" { gio.Warning("sinty-windows", reason) }
+        unwatchMicrophone()
+        program.Edit(fn(&state programState) void {
+            state.recording = false
+            state.resting = false
+            state.link = .None
+        })
+        considerIdle()
+        disconnected()
+        wake()
     })
-    link.OnMicrophone(fn(wanted bool) void capture(owner) {
-        flag(owner, "recording", wanted)
-        considerIdle(owner)
-        if wanted { readMicrophone(owner, true) }
-    })
-    link.OnClosed(fn(reason String) void capture(owner) {
-        if reason != "" { glib.Warning("sinty-windows", reason) }
-        unwatchMicrophone(owner)
-        flag(owner, "recording", false)
-        sinty.ForgetObjectData(owner, "guest-link")
-        considerIdle(owner)
-        disconnected(owner)
-        wake(owner)
-    })
-    link.Start() else e { return .Err(e) }
-    sinty.SetObjectReference(owner, "guest-link", link.Pointer())
-    watchMicrophone(owner)
-    link.Theme(value(owner, "accent"), active(owner, "dark"))
+    link.Start() else reason { return .Err(reason) }
+    program.Edit(fn(&state programState) void capture(link) { state.link = .Some(link) })
+    watchMicrophone()
+    sendTheme()
     .Ok
+}
+
+fn sendTheme() void {
+    const link = linkOf() else { return }
+    link.Theme(program.With(fn(state programState) u32 { state.accent }),
+        program.With(fn(state programState) bool { state.dark }))
 }

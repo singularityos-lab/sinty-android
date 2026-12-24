@@ -2,83 +2,84 @@ package sinty.windows
 
 import sinty
 import sinty.i18n
-import sit
+import std.text
 import texts
 
-fn launch(owner *void, name String) void {
-    if ready(owner) {
-        linkOf(owner).Launch(name)
+fn launch(name String) void {
+    if ready() {
+        rest(false)
+        const link = linkOf() else { return }
+        link.Launch(name)
         return
     }
-    const heading = texts.Replace(i18n.Tr("Opening %s"), "%s", labelOf(name))
-    const window = prompt(owner, heading, i18n.Tr("Try Again"))
-    const raw = window.Pointer()
-    sinty.SetObjectText(raw, "package", name)
-    progress(raw)
-    guestStarting(raw)
-    sinty.OnObjectEvent(raw, "accept", fn() void capture(owner, raw) {
-        if active(raw, "failed") { startGuest(owner) }
+    const id = newPrompt(texts.Replace(i18n.Tr("Opening %s"), "%s", labelOf(name)), i18n.Tr("Try Again"))
+    editPrompt(id, fn(&prompt promptState) void capture(name) { prompt.app = text.Copy(name) })
+    addProgress(id)
+    guestStarting(id)
+    onAccept(id, fn() void capture(id) {
+        if failed(id) { startGuest() }
     })
-    watch(owner, window)
-    window.Present()
-    startGuest(owner)
+    watch(id)
+    showPrompt(id)
+    startGuest()
 }
 
-fn guestStarting(raw *void) void {
-    if active(raw, "waiting") return
-    flag(raw, "failed", false)
-    const wanted = active(raw, "wanted")
-    if wanted {
-        showStatus(raw, i18n.Tr("Starting Android, then installing..."), false)
-    } else {
-        showStatus(raw, i18n.Tr("Starting Android..."), false)
-    }
-    if installing(raw) { primary(raw).SetLabel(i18n.Tr("Install")) }
-    primary(raw).SetSensitive(installing(raw) && !wanted)
+fn guestStarting(id u64) void {
+    if waiting(id) return
+    editPrompt(id, fn(&prompt promptState) void { prompt.failed = false })
+    const asked = wanted(id)
+    showStatus(id, if asked { i18n.Tr("Starting Android, then installing...") } else { i18n.Tr("Starting Android...") },
+        false)
+    setPrimary(id, if installing(id) { i18n.Tr("Install") } else { "" }, installing(id) && !asked)
 }
 
-fn guestReady(owner *void, raw *void) void {
-    if !installing(raw) {
-        linkOf(owner).Launch(sinty.ObjectText(raw, "package"))
-        showStatus(raw, i18n.Tr("Opening the app..."), false)
+fn guestReady(id u64) void {
+    if !installing(id) {
+        var name = ""
+        editPrompt(id, fn(&prompt promptState) void capture(&name) { name = text.Copy(prompt.app) })
+        const link = linkOf() else { return }
+        link.Launch(name)
+        showStatus(id, i18n.Tr("Opening the app..."), false)
         return
     }
-    if active(raw, "waiting") || active(raw, "failed") return
-    if active(raw, "wanted") {
-        beginInstall(owner, raw)
+    if waiting(id) || failed(id) return
+    if wanted(id) {
+        beginInstall(id)
         return
     }
-    showProgress(raw, false)
+    showProgress(id, false)
 }
 
-fn runPending(owner *void) void {
-    if !ready(owner) return
-    dialogs(owner, fn(raw *void) void capture(owner) {
-        if ready(owner) && installing(raw) { guestReady(owner, raw) }
+fn runPending() void {
+    if !ready() return
+    eachPrompt(fn(id u64) void {
+        if ready() && installing(id) { guestReady(id) }
     })
-    dialogs(owner, fn(raw *void) void capture(owner) {
-        if ready(owner) && !installing(raw) { guestReady(owner, raw) }
+    eachPrompt(fn(id u64) void {
+        if ready() && !installing(id) { guestReady(id) }
     })
-    considerIdle(owner)
+    considerIdle()
 }
 
-fn guestFailed(raw *void, reason String) void {
-    flag(raw, "failed", true)
-    flag(raw, "wanted", false)
-    showStatus(raw, reason, true)
-    primary(raw).SetLabel(i18n.Tr("Try Again"))
-    primary(raw).SetSensitive(true)
-    if !installing(raw) { discard primary(raw).GrabFocus() }
+fn guestFailed(id u64, reason String) void {
+    editPrompt(id, fn(&prompt promptState) void {
+        prompt.failed = true
+        prompt.wanted = false
+    })
+    showStatus(id, reason, true)
+    setPrimary(id, i18n.Tr("Try Again"), true)
+    if installing(id) return
+    const button = primary(id) else { return }
+    discard button.GrabFocus()
 }
 
-fn failPending(owner *void, reason String) void {
-    removeTimer(owner, "deadline")
-    const message = reason + ""
-    dialogs(owner, fn(raw *void) void capture(message) {
-        guestFailed(raw, message)
-    })
-    if !active(owner, "busy") {
-        tell(owner, i18n.Tr("Android could not start"), reason)
+fn failPending(reason String) void {
+    cancelDeadline()
+    eachPrompt(fn(id u64) void capture(reason) { guestFailed(id, reason) })
+    if program.With(fn(state programState) bool { state.busy == 0 }) {
+        var note = sinty.NewAppNotification(i18n.Tr("Android could not start"))
+        note.Body = text.Copy(reason)
+        discard sinty.SendAppNotification("android-start", note)
     }
-    wake(owner)
+    wake()
 }

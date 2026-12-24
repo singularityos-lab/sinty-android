@@ -1,0 +1,62 @@
+package sinty.windows
+
+import sinty
+import sinty.collections as col
+import sinty.remote
+import sit
+
+/// What the program knows about Android and the windows it shows for it.
+struct programState {
+    emitter Option<sinty.Emitter>
+    link Option<remote.GuestLink>
+    machine Option<remote.GuestMachine>
+    starting bool
+    stopping bool
+    resting bool
+    recording bool
+    dark bool
+    accent u32
+    shown i32
+    busy i32
+    sent u32
+    completed u32
+    idle u32
+    deadline u32
+    prompts col.Vec<u64>
+    bus Option<sinty.Bus>
+    grantWatch u32
+    grantAsks u32
+    question Option<u64>
+}
+
+@threadlocal
+var program programState = programState {
+    emitter = .None link = .None machine = .None starting = false stopping = false resting = false recording = false
+    dark = false accent = 0 shown = 0 busy = 0 sent = 0 completed = 0 idle = 0 deadline = 0
+    prompts = col.NewVec<u64>() bus = .None grantWatch = 0 grantAsks = 0 question = .None
+}
+
+fn linkOf() Option<remote.GuestLink> { program.With(fn(state programState) Option<remote.GuestLink> { state.link }) }
+
+fn linked() bool { linkOf().IsSome() }
+
+fn ready() bool {
+    const link = linkOf() else { return false }
+    link.Ready()
+}
+
+fn machineOf() Option<remote.GuestMachine> {
+    program.With(fn(state programState) Option<remote.GuestMachine> { state.machine })
+}
+
+fn starting() bool { program.With(fn(state programState) bool { state.starting }) }
+
+/// Makes the main loop look again at whether the program still has something to do.
+fn wake() void {
+    const emitter = program.With(fn(state programState) Option<sinty.Emitter> { state.emitter }) else { return }
+    emitter.Emit(3)
+}
+
+fn cancelTimer(source u32) void {
+    if source != 0 { discard sit.RemoveSource(source) }
+}

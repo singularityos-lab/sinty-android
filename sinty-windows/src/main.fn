@@ -5,159 +5,115 @@ import sinty.i18n
 import sinty.remote
 import sit
 import sit.gio
-import sit.glib
-import sit.gobject
 import std.text
 import texts
 
-extern c fn printError(
-    line *void,
-    message *const u8
-) void as g_application_command_line_printerr_literal
-extern c fn fileForArg(
-    line *void,
-    arg *const u8
-) *void as g_application_command_line_create_file_for_arg
-extern c fn newNote(title *const u8) *void as g_notification_new
-extern c fn noteBody(note *void, body *const u8) void as g_notification_set_body
-extern c fn sendNote(
-    application *void,
-    id *const u8,
-    note *void
-) void as g_application_send_notification
-
 fn appId() String { "dev.sinty.virtualization.windows" }
 
-fn tell(owner *void, title String, message String) void {
-    const heading = glib.NewCText(title)
-    const body = glib.NewCText(message)
-    // SAFETY: the application copies the notification before it is released.
-    unsafe {
-        const note = newNote(heading.Pointer())
-        noteBody(note, body.Pointer())
-        sendNote(owner, null<*const u8>(), note)
-        gobject.Unref(note)
-    }
+fn report(message String) i32 {
+    gio.Warning("sinty-windows", message)
+    1
 }
 
-fn report(line *void, status i32, message String) i32 {
-    const buffer = glib.NewCText(message + "\n")
-    // SAFETY: the command line borrows the literal until it returns.
-    unsafe { printError(line, buffer.Pointer()) }
-    status
-}
-
-fn installArgument(owner *void, line *void, value String) void {
-    const name = glib.NewCText(value)
-    // SAFETY: the file is a new reference using the caller's directory.
-    unsafe {
-        const file = gio.FileFrom(fileForArg(line, name.Pointer()), true)
-        const path = file.GetPath()
-        if path == "" {
-            const message = i18n.Tr("%s is not a local file.")
-            const uri = gio.FileUri(file)
-            installFailed(owner, texts.Replace(message, "%s", uri))
-            return
-        }
-        install(owner, path)
-    }
-}
-
-fn launchArgument(owner *void, line *void, name String) i32 {
-    if !remote.ValidPackage(name) {
-        return report(line, 2, "sinty-windows: " + name + " is not an app")
-    }
-    launch(owner, name)
-    0
-}
-
-fn installArguments(owner *void, line *void, args texts.List) i32 {
+fn installArguments(args texts.List, directory String) void {
     var i = 2
     while i < args.Len() {
-        installArgument(owner, line, args.At(i))
+        const name = if text.StartsWith(args.At(i), "file://") { sinty.PathFromUri(args.At(i)) } else { args.At(i) }
         i += 1
+        if name == "" || text.Contains(name, "://") {
+            installFailed(texts.Replace(i18n.Tr("%s is not a local file."), "%s", args.At(i - 1)))
+            continue
+        }
+        install(if text.StartsWith(name, "/") { name } else { directory + "/" + name })
     }
-    0
 }
 
-fn command(owner *void, line *void) i32 {
-    const args = sinty.CommandLineArguments(gobject.ObjectFrom(line, false))
+fn command(item sinty.EventItem) i32 {
+    const args = sinty.CommandLineArguments(item)
     const count = args.Len()
-    const request = args.At(1)
+    const request = if count > 1 { args.At(1) } else { "" }
     if count == 2 && request == "--start" {
-        startGuest(owner)
+        startGuest()
         return 0
     }
     if count == 3 && request == "--launch" {
-        return launchArgument(owner, line, args.At(2))
+        if !remote.ValidPackage(args.At(2)) return report(args.At(2) + " is not an app")
+        launch(args.At(2))
+        return 0
     }
     if count >= 3 && request == "--install" {
-        return installArguments(owner, line, args)
+        installArguments(args, sinty.CommandLineDirectory(item))
+        return 0
     }
     if count != 2 || text.StartsWith(request, "-") {
-        return report(line, 2, "usage: sinty-windows SOCKET\n" +
-            "       sinty-windows --start\n" +
-            "       sinty-windows --launch PACKAGE\n" +
-            "       sinty-windows --install FILE...")
+        return report("usage: sinty-windows SOCKET | --start | --launch PACKAGE | --install FILE...")
     }
-    if linked(owner) {
-        return report(line, 1, "sinty-windows already shows " +
-            linkOf(owner).Path())
+    match linkOf() {
+        Some(link): report("already shows " + link.Path())
+        None: {
+            serve(request) else reason { return report(request + ": " + reason) }
+            0
+        }
     }
-    serve(owner, request) else e { return report(line, 1, request + ": " + e) }
-    0
 }
 
-fn updateTheme(owner *void, runtime sinty.Runtime) void {
-    const rgb = sinty.ColorValue(runtime.Accent())
-    sinty.SetObjectNumber(owner, "accent", f64.From(rgb))
-    flag(owner, "dark", runtime.AppDark())
-    if linked(owner) { linkOf(owner).Theme(rgb, runtime.AppDark()) }
+fn updateTheme(runtime sinty.Runtime) void {
+    const accent = sinty.ColorValue(runtime.Accent())
+    const dark = runtime.AppDark()
+    program.Edit(fn(&state programState) void capture(accent, dark) {
+        state.accent = accent
+        state.dark = dark
+    })
+    sendTheme()
+}
+
+/// Whether nothing is shown, started or connected any more.
+fn finished(app sinty.Application) bool {
+    if program.With(fn(state programState) bool { state.link.IsSome() || state.starting || state.busy > 0 }) {
+        return false
+    }
+    sinty.ApplicationWindows(app.Native).Len() == 0
 }
 
 fn run(app sinty.Application, runtime sinty.Runtime) i32 {
-    const owner = app.Native.Pointer()
     runtime.NotifyThemeChanges(2)
-    updateTheme(owner, runtime)
+    updateTheme(runtime)
     var status = 0
     var started = false
     while true {
-        const event = match runtime.Next() {
-            Some(found): found
-            None: { break }
+        const event = runtime.Next() else { break }
+        const kind = event.Code
+        if kind == 1 {
+            const sinty.Event { Code as code Item as sent } = event
+            discard code
+            match sent {
+                Some(item): {
+                    const outcome = command(item)
+                    if !started { status = outcome }
+                    started = true
+                }
+                None: {}
+            }
         }
-        if event.Code == 1 && event.HasItem() {
-            const line = event.ItemPointer()
-            const code = command(owner, line)
-            gio.ApplicationCommandLineFrom(line, false).SetExitStatus(code)
-            if !started { status = code }
-            started = true
-        }
-        if event.Code == 2 { updateTheme(owner, runtime) }
-        if !started || linked(owner) || active(owner, "starting") continue
-        if sinty.ApplicationWindows(app.Native).Len() == 0 break
+        if kind == 2 { updateTheme(runtime) }
+        if started && finished(app) break
     }
     runtime.NotifyThemeChanges(0)
     status
 }
 
 fn main(args [String]) i32 {
-    i18n.SetLocale("sinty-windows", "/usr/share/locale")
+    i18n.SetLocale("sinty-windows", i18n.ProgramLocaleDirectory())
     const runtime = sinty.Start(appId(), "Android")
     const emitter = runtime.Emitter()
+    program.Edit(fn(&state programState) void capture(emitter) { state.emitter = .Some(emitter) })
     const application = sinty.NewApplication(appId(), emitter, true, 3, 1)
-    const owner = application.Native.Pointer()
-    sinty.OnObjectEvent(owner, "wake", emitter.Handler(3))
-    discard application.Native.ConnectWindowRemoved(
-        fn(window sit.Window) void capture(emitter) {
-            discard window
-            emitter.Emit(3)
-        })
+    discard application.Native.OnWindowRemoved(fn(window sit.Window) void {
+        discard window
+        wake()
+    })
     var argv = texts.NewList()
     argv.Append("sinty-windows")
     for arg in args { argv.Append(arg + "") }
-    sinty.RunApplication($application, argv,
-        fn(app sinty.Application) i32 capture($runtime) {
-            run(app, runtime)
-        })
+    sinty.RunApplication($application, argv, fn(app sinty.Application) i32 capture($runtime) { run(app, runtime) })
 }

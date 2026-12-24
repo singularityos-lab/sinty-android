@@ -4,109 +4,106 @@ import sinty
 import sinty.i18n
 import sinty.services
 import sit
-import sit.gobject
 
-fn watchMicrophone(owner *void) void {
-    change(owner, "mic-generation", 1.0)
-    match sinty.SessionBus() {
+fn watchMicrophone() void {
+    program.Edit(fn(&state programState) void { state.grantAsks += 1 })
+    const bus = sinty.SessionBus() else { return }
+    const watch = services.WatchDeviceAccess(bus, "microphone", fn() void {
+        if program.With(fn(state programState) bool { state.recording }) { readMicrophone(false) }
+    })
+    program.Edit(fn(&state programState) void capture(bus, watch) {
+        state.bus = .Some(bus)
+        state.grantWatch = watch
+    })
+}
+
+fn unwatchMicrophone() void {
+    var kept Option<sinty.Bus> = .None
+    var question Option<u64> = .None
+    var watch u32 = 0
+    program.Edit(fn(&state programState) void capture(&kept, &question, &watch) {
+        state.grantAsks += 1
+        kept = replace state.bus with .None
+        question = replace state.question with .None
+        watch = state.grantWatch
+        state.grantWatch = 0
+    })
+    match kept {
         Some(bus): {
-            const watch = services.WatchDeviceAccess(bus, "microphone",
-                fn() void capture(owner) {
-                    if active(owner, "recording") {
-                        readMicrophone(owner, false)
-                    }
-                })
-            sinty.SetObjectReference(owner, "mic-bus", bus.Pointer())
-            gobject.Unref(bus.Pointer())
-            sinty.SetObjectNumber(owner, "mic-watch", f64.From(watch))
+            if watch != 0 { bus.Unsubscribe(watch) }
         }
+        None: {}
+    }
+    match question {
+        Some(id): closePrompt(id)
         None: {}
     }
 }
 
-fn unwatchMicrophone(owner *void) void {
-    change(owner, "mic-generation", 1.0)
-    const raw = sinty.ObjectPointer(owner, "mic-bus")
-    const id = value(owner, "mic-watch")
-    if !isNull(raw) && id != 0 { sinty.BorrowBus(raw).Unsubscribe(id) }
-    sinty.ForgetObjectData(owner, "mic-watch")
-    sinty.ForgetObjectData(owner, "mic-bus")
-    const question = sinty.ObjectPointer(owner, "mic-question")
-    if !isNull(question) { windowOf(question).Destroy() }
+fn currentAsk() u32 { program.With(fn(state programState) u32 { state.grantAsks }) }
+
+fn recording() bool { program.With(fn(state programState) bool { state.recording }) }
+
+fn sendAnswer(ask u32, allowed bool) void {
+    const link = linkOf() else { return }
+    if ask == currentAsk() { link.AllowMicrophone(allowed && recording()) }
 }
 
-fn sendAnswer(owner *void, generation u32, allowed bool) void {
-    if !linked(owner) || generation != value(owner, "mic-generation") return
-    linkOf(owner).AllowMicrophone(allowed && active(owner, "recording"))
-}
-
-fn readMicrophone(owner *void, promptIfUnknown bool) void {
-    const raw = sinty.ObjectPointer(owner, "mic-bus")
-    if isNull(raw) {
-        if promptIfUnknown { askMicrophone(owner) }
+fn readMicrophone(promptIfUnknown bool) void {
+    const bus = program.With(fn(state programState) Option<sinty.Bus> { state.bus }) else {
+        if promptIfUnknown { askMicrophone() }
         return
     }
-    const app = gobject.ObjectFrom(owner, false)
-    const generation = value(owner, "mic-generation")
-    services.ReadDeviceAccess(sinty.BorrowBus(raw), appId(), "microphone",
-        fn(answer services.DeviceAnswer) void capture(
-            $app, generation, promptIfUnknown
-        ) {
-            const current = app.Pointer()
-            if generation != value(current, "mic-generation") return
+    const ask = currentAsk()
+    services.ReadDeviceAccess(bus, appId(), "microphone",
+        fn(answer services.DeviceAnswer) void capture(ask, promptIfUnknown) {
+            if ask != currentAsk() return
             match answer {
-                Allowed: sendAnswer(current, generation, true)
-                Refused: sendAnswer(current, generation, false)
+                Allowed: sendAnswer(ask, true)
+                Refused: sendAnswer(ask, false)
                 Unknown: {
-                    if promptIfUnknown && active(current, "recording") {
-                        askMicrophone(current)
+                    if promptIfUnknown && recording() {
+                        askMicrophone()
                     } else {
-                        sendAnswer(current, generation, false)
+                        sendAnswer(ask, false)
                     }
                 }
             }
         })
 }
 
-fn rememberMicrophone(owner *void, allowed bool) void {
-    const raw = sinty.ObjectPointer(owner, "mic-bus")
-    const generation = value(owner, "mic-generation")
-    if isNull(raw) {
-        sendAnswer(owner, generation, allowed)
+fn rememberMicrophone(allowed bool) void {
+    const ask = currentAsk()
+    const bus = program.With(fn(state programState) Option<sinty.Bus> { state.bus }) else {
+        sendAnswer(ask, allowed)
         return
     }
-    const app = gobject.ObjectFrom(owner, false)
-    services.RememberDeviceAccess(sinty.BorrowBus(raw), appId(),
-        "microphone", allowed, fn(saved bool) void capture(
-            $app, generation, allowed
-        ) {
-            discard saved
-            sendAnswer(app.Pointer(), generation, allowed)
-        })
+    services.RememberDeviceAccess(bus, appId(), "microphone", allowed, fn(saved bool) void capture(ask, allowed) {
+        discard saved
+        sendAnswer(ask, allowed)
+    })
 }
 
-fn askMicrophone(owner *void) void {
-    if sinty.ObjectHas(owner, "mic-question") return
-    const title = i18n.Tr("Let Android apps use the microphone?")
-    const window = prompt(owner, title, i18n.Tr("Allow"))
-    const raw = window.Pointer()
-    sinty.SetObjectPointer(owner, "mic-question", raw)
+fn askMicrophone() void {
+    if program.With(fn(state programState) bool { state.question.IsSome() }) return
+    const id = newPrompt(i18n.Tr("Let Android apps use the microphone?"), i18n.Tr("Allow"))
+    program.Edit(fn(&state programState) void capture(id) { state.question = .Some(id) })
     const image = sit.NewImageFromIconName("audio-input-microphone")
     image.SetPixelSize(48)
     sinty.IconMotionPlayWhenShown(image)
-    area(raw).Append(image)
-    explain(raw, i18n.Tr("Active only while an app records. Each app also " +
-            "needs its Android microphone permission."))
-    cancel(raw).SetLabel(i18n.Tr("Don't Allow"))
-    sinty.OnObjectEvent(raw, "accept", fn() void capture(owner, raw) {
-        rememberMicrophone(owner, true)
-        windowOf(raw).Destroy()
+    match area(id) {
+        Some(box): box.Append(image)
+        None: {}
+    }
+    explain(id, i18n.Tr("Active only while an app records. Each app also needs its Android microphone permission."))
+    match cancel(id) {
+        Some(button): button.SetLabel(i18n.Tr("Don't Allow"))
+        None: {}
+    }
+    onAccept(id, fn() void capture(id) {
+        rememberMicrophone(true)
+        closePrompt(id)
     })
-    sinty.OnObjectEvent(raw, "decline", fn() void capture(owner) {
-        rememberMicrophone(owner, false)
-    })
-    discard window.ConnectDestroy(fn() void capture(owner) {
-        sinty.ForgetObjectData(owner, "mic-question")
-    })
-    window.Present()
+    onDecline(id, fn() void { rememberMicrophone(false) })
+    showPrompt(id)
 }
