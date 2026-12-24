@@ -39,6 +39,10 @@ fn launchApp() u32 {
     1
 }
 
+fn setDensity() u32 {
+    12
+}
+
 fn installPackage() u32 {
     2
 }

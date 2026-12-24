@@ -116,13 +116,10 @@ fn fullscreenHome(&process binder.Process, &listener Listener) bool {
     }
 }
 
-// Makes the guest's mouse move by exactly the pixels it is given: no
-// acceleration and the lowest speed, whose gain is one. The host's
-// pointer is the one that accelerates; the guest's only follows it.
-fn followHostPointer(&process binder.Process, &listener Listener) bool {
-    const unaccelerated = PutSetting(&process, &listener, "system", "mouse_pointer_acceleration_enabled", "0")
-    const slowest = PutSetting(&process, &listener, "system", "pointer_speed", "-7")
-    unaccelerated && slowest
+// Keeps the guest's on-screen keyboard away: the windows are typed in
+// with the host's keyboard, or with the one the host shows.
+fn typeOnHost(&process binder.Process, &listener Listener) bool {
+    PutSetting(&process, &listener, "secure", "show_ime_with_hard_keyboard", "0")
 }
 
 // Marks the guest as set up and turns its own lock screen off: it has no
@@ -133,8 +130,9 @@ fn provision(&process binder.Process, &listener Listener) void {
     const completed = PutSetting(&process, &listener, "secure", "user_setup_complete", "1")
     const unlocked = disableLockScreen(&process, &listener)
     const dismissed = dismissKeyguard(&process, &listener)
-    const following = followHostPointer(&process, &listener)
-    if home && provisioned && completed && unlocked && dismissed && following {
+    const following = followPointer(&process, &listener, 0)
+    const typing = typeOnHost(&process, &listener)
+    if home && provisioned && completed && unlocked && dismissed && following && typing {
         Log("the guest is set up")
     }
 }

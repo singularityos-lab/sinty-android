@@ -76,7 +76,7 @@ fn shellNamed(&process binder.Process, &listener Listener, &words collections.Qu
         Some(said): {
             discard sendPieces(listener.card, bytes.FromText(said), true)
         }
-        None: report(listener.card, "the shell command of " + name + " failed")
+        None: report(listener.card, listener.problem)
     }
 }
 

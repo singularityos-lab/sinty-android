@@ -38,6 +38,14 @@ fn setRemoveContentModeCall() u32 {
     103
 }
 
+fn setForcedDisplayDensityCall() u32 {
+    12
+}
+
+fn setMouseScalingEnabledCall() u32 {
+    95
+}
+
 // The mode that makes Android end the tasks of a display that goes away
 // instead of moving them to the screen.
 fn destroyContent() i32 {
@@ -79,6 +87,7 @@ struct Listener implements binder.Service {
     manager u32
     heads Heads
     theme u32
+    problem String
 
     fn Transact(
         &self,
@@ -116,6 +125,12 @@ struct Listener implements binder.Service {
 
     // Notes that task `id` is now on head `head`, 0 for none, and tells
     // the monitor when the head it left has no task anymore.
+    // Logs what went wrong with a call and keeps it for a dump to show.
+    fn complain(&self, problem String) void {
+        Log(problem)
+        self.problem = problem + ""
+    }
+
     fn moved(&self, id i32, head u32) void {
         const left = self.heads.Forget(id)
         if head != 0 {
@@ -220,7 +235,7 @@ fn invoke(
     what String
 ) bool {
     const reply = process.Call(handle, code, parcel, &listener) else error {
-        Log(what + " failed: " + format.I32(error))
+        listener.complain(what + " failed: " + format.I32(error))
         return false
     }
     var data = reply.Data
@@ -232,7 +247,7 @@ fn invoke(
     process.Done(reply)
     if reply.Status != 0 || exception != 0 {
         const codes = format.I32(reply.Status) + " " + format.I32(exception)
-        Log(what + " refused: " + codes + " " + reason)
+        listener.complain(what + " refused: " + codes + " " + reason)
         return false
     }
     true
@@ -286,11 +301,21 @@ fn obey(&process binder.Process, &listener Listener, command Message) void {
         PowerOff(&process, &listener)
         return
     }
-    if command.Kind != launchApp() return
+    if command.Kind != launchApp() && command.Kind != setDensity() return
     const head = u32.From(command.X) else error {
         return
     }
-    if launch(&process, &listener, command.Text, head) return
+    if command.Kind == setDensity() {
+        const display = displayOf(&process, &listener, head)
+        if display >= 0 {
+            densify(&process, &listener, display, command.Y)
+        }
+        return
+    }
+    const density = i32.From(command.Flags) else error {
+        return
+    }
+    if launch(&process, &listener, command.Text, head, density) return
     listener.tell(headEmptied(), 0, head, "")
 }
 
@@ -373,7 +398,7 @@ fn main(args [String]) i32 {
         return 1
     }
     var process = opened
-    var listener = Listener { card = card manager = 0 heads = NewHeads() theme = 0 }
+    var listener = Listener { card = card manager = 0 heads = NewHeads() theme = 0 problem = "" }
     const manager = connect(&process, &listener) else error {
         Log(error)
         return 2

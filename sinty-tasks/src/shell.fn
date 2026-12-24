@@ -204,28 +204,65 @@ fn logDisplays(output String) void {
 // Has Android end the tasks of display `display` when it goes away, as
 // it does when the window of its head is closed.
 fn endWithDisplay(&process binder.Process, &listener Listener, display i32) bool {
-    const window = find(&process, &listener, "window") else error {
-        Log(error)
-        return false
-    }
     var parcel = binder.NewParcel()
     parcel.InterfaceToken(windowDescriptor())
     parcel.Int32(display)
     parcel.Int32(destroyContent())
-    const done = invoke(
-        &process,
-        &listener,
-        window,
-        setRemoveContentModeCall(),
-        parcel,
-        "setRemoveContentMode"
-    )
-    discard process.Forget(window)
+    const code = setRemoveContentModeCall()
+    ask(&process, &listener, "window", code, parcel, "setRemoveContentMode")
+}
+
+// Has Android draw display `display` at `density` dots per inch.
+fn densify(&process binder.Process, &listener Listener, display i32, density i32) void {
+    if density <= 0 return
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken(windowDescriptor())
+    parcel.Int32(display)
+    parcel.Int32(density)
+    parcel.Int32(0)
+    const code = setForcedDisplayDensityCall()
+    discard ask(&process, &listener, "window", code, parcel, "setForcedDisplayDensity")
+}
+
+// Has the mouse of display `display` move by exactly the pixels it is
+// given, whatever the density: the host's pointer is the one that
+// accelerates, the guest's only follows it.
+fn followPointer(&process binder.Process, &listener Listener, display i32) bool {
+    var parcel = binder.NewParcel()
+    parcel.InterfaceToken("android.hardware.input.IInputManager")
+    parcel.Bool(false)
+    parcel.Int32(display)
+    const code = setMouseScalingEnabledCall()
+    ask(&process, &listener, "input", code, parcel, "setMouseScalingEnabled")
+}
+
+// Finds the service called `name`, calls `code` of it and forgets it.
+fn ask(
+    &process binder.Process,
+    &listener Listener,
+    name String,
+    code u32,
+    parcel binder.Parcel,
+    what String
+) bool {
+    const handle = find(&process, &listener, name) else error {
+        Log(error)
+        return false
+    }
+    const done = invoke(&process, &listener, handle, code, parcel, what)
+    discard process.Forget(handle)
     done
 }
 
-// Starts the app `owner` on the display of head `head`, filling it.
-fn launch(&process binder.Process, &listener Listener, owner String, head u32) bool {
+// Starts the app `owner` on the display of head `head`, filling it, drawn
+// at `density` dots per inch.
+fn launch(
+    &process binder.Process,
+    &listener Listener,
+    owner String,
+    head u32,
+    density i32
+) bool {
     const words = [
         "resolve-activity",
         "--brief",
@@ -247,6 +284,8 @@ fn launch(&process binder.Process, &listener Listener, owner String, head u32) b
     }
     listener.heads.SetDisplay(head, display)
     discard endWithDisplay(&process, &listener, display)
+    densify(&process, &listener, display, density)
+    discard followPointer(&process, &listener, display)
     const start = [
         "start-activity",
         "--display",
