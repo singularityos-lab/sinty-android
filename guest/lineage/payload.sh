@@ -23,7 +23,10 @@ Width=1280
 Height=800
 PixelOrder=xbgr
 Input=true
-CommandLine=console=ttyS0 printk.devkmsg=on loop.max_part=7 androidboot.hardware=virtio androidboot.fstab_suffix=sinty androidboot.boot_devices=any androidboot.gpu=vkms androidboot.graphics=swiftshader androidboot.verifiedbootstate=orange androidboot.hypervisor.version=1 androidboot.hypervisor.vm.supported=1 androidboot.hypervisor.protected_vm.supported=0 androidboot.lcd_density=160
+Gpu=true
+GpuCommandLine=androidboot.gpu=virtio_gpu androidboot.graphics=mesa
+SoftwareCommandLine=androidboot.gpu=vkms androidboot.graphics=swiftshader
+CommandLine=quiet loglevel=1 loop.max_part=7 androidboot.hardware=virtio androidboot.fstab_suffix=sinty androidboot.boot_devices=any androidboot.verifiedbootstate=orange androidboot.hypervisor.version=1 androidboot.hypervisor.vm.supported=1 androidboot.hypervisor.protected_vm.supported=0 androidboot.lcd_density=160
 EOF
 cat > "$payload/Images/amd64/main" <<'EOF'
 #!/bin/sh

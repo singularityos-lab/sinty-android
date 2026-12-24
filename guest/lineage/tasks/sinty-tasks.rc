@@ -6,3 +6,13 @@ service sinty-tasks /system_ext/bin/sinty-tasks
 
 on property:sys.boot_completed=1
     start sinty-tasks
+
+on early-init
+    setprop debug.sf.nobootanimation 1
+
+on property:persist.traced.enable=1
+    setprop persist.traced.enable 0
+
+# The compressed swap waits for this flag, whatever its value.
+on property:mmd.enabled_aconfig=*
+    swapon_all

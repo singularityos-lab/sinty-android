@@ -97,6 +97,12 @@ if [ -s "$work/dlkm.rc" ]; then
     replace vendor /etc/init dlkm_loader_mainline.rc "$work/dlkm.rc" u:object_r:vendor_configs_file:s0 0100644
 fi
 
+dump vendor /etc/fstab.sinty "$work/fstab"
+if [ -s "$work/fstab" ]; then
+    sed -i 's/zramsize=25%/zramsize=60%/' "$work/fstab"
+    replace vendor /etc fstab.sinty "$work/fstab" u:object_r:vendor_configs_file:s0 0100644
+fi
+
 cat > "$work/features.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <permissions>
@@ -154,7 +160,10 @@ fi
 
 if [ -n "$overlay" ]; then
     "$overlay" --name app.sinty.heads --key "$key" -o "$work/heads.apk" \
-        --bool config_localDisplaysMirrorContent=false
+        --bool config_localDisplaysMirrorContent=false \
+        --bool config_perDisplayFocusEnabled=true \
+        --bool config_isDesktopModeSupported=false \
+        --bool config_canInternalDisplayHostDesktops=false
     replace vendor /overlay SintyHeads.apk "$work/heads.apk" u:object_r:vendor_overlay_file:s0 0100644
 fi
 

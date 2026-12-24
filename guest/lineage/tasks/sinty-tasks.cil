@@ -48,3 +48,7 @@
 (allow sinty_tasks uimode_service (service_manager (find)))
 (allow sinty_tasks overlay_service (service_manager (find)))
 (allow sinty_tasks power_service (service_manager (find)))
+(allow sinty_tasks cpuinfo_service (service_manager (find)))
+(allow sinty_tasks meminfo_service (service_manager (find)))
+(genfscon sysfs "/devices/pci0000:00/0000:00:05.0" (u object_r sysfs_gpu ((s0) (s0))))
+(genfscon sysfs "/devices/platform/sinty-gpu.0.auto" (u object_r sysfs_gpu ((s0) (s0))))
