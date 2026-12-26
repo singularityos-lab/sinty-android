@@ -91,7 +91,7 @@ guest/lineage/run.sh sinty-virtualization IMAGES DATA
 
 
 `sinty-windows SOCKET` connects to a monitor started with `--heads SOCKET` and
-opens a Singularity window for every app; the records are described in the
+opens a Sinty window for every app; the records are described in the
 Sinty Virtualization README.
 
 When the host has `/dev/udmabuf`, the window shows the app's own buffers:
