@@ -74,9 +74,11 @@ context and a mappable blob, then writes the blob and reads it back.
 An app's head shows that app alone, without the status bar or the taskbar.
 The composer reports every head as a built-in panel, and Android keeps a
 built-in panel to its own content once the framework is told that local
-displays do not mirror the screen. Given
-`sinty-overlay` with `--overlay`, `adapt.sh` builds a static overlay that
-says so and installs it in the vendor partition. `sinty-overlay` signs it
+displays do not mirror the screen. Android's desktop mode, which the product
+overlay of LineageOS turns on, draws a title bar of its own on every window.
+Given `sinty-overlay` with `--overlay`, `adapt.sh` builds a static overlay that
+settles both and installs it in the product partition, above the one from
+LineageOS. `sinty-overlay` signs it
 with the key in the file given with `--key`, making one there the first
 time; keep that file private and reuse it, since Android takes an update of
 a preinstalled package only when the same key signs it.
@@ -148,6 +150,8 @@ Android reaches users as the SXI application `dev.sinty.android`.
 `guest/lineage/sxi.sh IMAGES VERSION SEQUENCE OUT` puts an adapted image in
 `share/singularity/machines/android/`, describes the machine in
 `share/singularity/machines/android.machine`, signs the bundle and packs it.
+The bundle starts with the program given by `--launcher`, the build of
+`sinty-guest`, which hands over to `sinty-windows`.
 An image larger than `--part-size` is split, and its pieces are listed in the
 index as the release's `parts`. The machine keeps its data disk in
 `sinty-virtualization/android` of the user's data directory; the monitor makes

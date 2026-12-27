@@ -159,12 +159,14 @@ EOF
 fi
 
 if [ -n "$overlay" ]; then
-    "$overlay" --name app.sinty.heads --key "$key" -o "$work/heads.apk" \
+    "$overlay" --name app.sinty.heads --key "$key" -o "$work/heads.apk" --priority 100 \
         --bool config_localDisplaysMirrorContent=false \
         --bool config_perDisplayFocusEnabled=true \
         --bool config_isDesktopModeSupported=false \
         --bool config_canInternalDisplayHostDesktops=false
-    replace vendor /overlay SintyHeads.apk "$work/heads.apk" u:object_r:vendor_overlay_file:s0 0100644
+    debugfs -w -R "rm /overlay/SintyHeads.apk" "$(partition vendor)" >/dev/null 2>&1
+    replace product /overlay SintyHeads.apk "$work/heads.apk" u:object_r:system_file:s0 0100644
+    check product
 fi
 
 if [ -n "$gpu" ]; then

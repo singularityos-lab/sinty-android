@@ -7,3 +7,4 @@ member sinty-gpu sinty-gpu
 member sinty-overlay sinty-overlay
 member sinty-apk sinty-apk
 member sinty-windows sinty-windows
+member sinty-guest sinty-guest

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 usage() {
-    echo "usage: sxi.sh IMAGES VERSION SEQUENCE OUT --root ROOT.pub --key SIGNING.key --certs CERTS [--part-size BYTES]" >&2
+    echo "usage: sxi.sh IMAGES VERSION SEQUENCE OUT --launcher FILE --root ROOT.pub --key SIGNING.key --certs CERTS [--part-size BYTES]" >&2
     exit 2
 }
 [ $# -ge 4 ] || usage
@@ -10,12 +10,14 @@ version=$2
 sequence=$3
 out=$4
 shift 4
+launcher=
 root=
 key=
 certs=
 part_size=2000000000
 while [ $# -gt 0 ]; do
     case $1 in
+        --launcher) [ $# -ge 2 ] || usage; launcher=$2; shift 2 ;;
         --root) [ $# -ge 2 ] || usage; root=$2; shift 2 ;;
         --key) [ $# -ge 2 ] || usage; key=$2; shift 2 ;;
         --certs) [ $# -ge 2 ] || usage; certs=$2; shift 2 ;;
@@ -23,14 +25,14 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-[ -n "$root" ] && [ -n "$key" ] && [ -n "$certs" ] || usage
+[ -n "$launcher" ] && [ -n "$root" ] && [ -n "$key" ] && [ -n "$certs" ] || usage
 id=dev.sinty.android
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/android-sxi.XXXXXX")
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 payload=$work/payload
 mkdir -p "$out"
-sh "$here/payload.sh" "$images" "$payload"
+sh "$here/payload.sh" "$images" "$payload" "$launcher"
 cat > "$work/spec.json" <<EOF
 {
   "id": "$id",

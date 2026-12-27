@@ -1,0 +1,9 @@
+package sinty.guest
+
+test "without files the guest starts" {
+    expect(vectorOf([]) == "sinty-windows\0--start\0")
+}
+
+test "every file given is installed" {
+    expect(vectorOf(["/a b.apk", "/c.apk"]) == "sinty-windows\0--install\0/a b.apk\0/c.apk\0")
+}

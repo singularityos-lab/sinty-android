@@ -1,0 +1,30 @@
+package sinty.guest
+
+import linux
+import std.io
+
+fn windowsProgram() String { "sinty-windows" }
+
+fn vectorOf(files [String]) String {
+    var vector = windowsProgram() + "\0"
+    if len(files) == 0 return vector + "--start\0"
+    vector += "--install\0"
+    var index usize = 0
+    while index < len(files) {
+        vector += files[index] + "\0"
+        index += 1
+    }
+    vector
+}
+
+fn complain(message String) i32 {
+    discard io.WriteStderrText("sinty-guest: " + message + "\n")
+    127
+}
+
+fn main(args [String]) i32 {
+    const program = linux.FindProgram(windowsProgram())
+    if program == "" return complain(windowsProgram() + " is not installed")
+    const failed = linux.Execute(program, vectorOf(args))
+    complain(program + ": " + linux.Describe(failed))
+}
