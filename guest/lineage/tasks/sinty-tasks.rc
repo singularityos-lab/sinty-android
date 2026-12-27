@@ -9,6 +9,8 @@ on property:sys.boot_completed=1
 
 on early-init
     setprop debug.sf.nobootanimation 1
+    # The kernel has no ashmem, which apps written for Android 16 and earlier ask for.
+    setprop sys.use_memfd true
 
 on property:persist.traced.enable=1
     setprop persist.traced.enable 0

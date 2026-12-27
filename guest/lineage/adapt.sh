@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 usage() {
-    echo "usage: adapt.sh IMAGES [--composer FILE] [--tasks FILE] [--gpu FILE] [--overlay TOOL --key FILE]" >&2
+    echo "usage: adapt.sh IMAGES [--composer FILE] [--tasks FILE] [--gpu FILE] [--overlay TOOL --key FILE | --heads APK]" >&2
     exit 2
 }
 [ $# -ge 1 ] || usage
@@ -11,12 +11,14 @@ composer=
 tasks=
 gpu=
 overlay=
+heads=
 key=
 while [ $# -gt 0 ]; do
     case $1 in
         --composer) [ $# -ge 2 ] || usage; composer=$2; shift 2 ;;
         --tasks) [ $# -ge 2 ] || usage; tasks=$2; shift 2 ;;
         --gpu) [ $# -ge 2 ] || usage; gpu=$2; shift 2 ;;
+        --heads) [ $# -ge 2 ] || usage; heads=$2; shift 2 ;;
         --overlay) [ $# -ge 2 ] || usage; overlay=$2; shift 2 ;;
         --key) [ $# -ge 2 ] || usage; key=$2; shift 2 ;;
         *) usage ;;
@@ -164,8 +166,11 @@ if [ -n "$overlay" ]; then
         --bool config_perDisplayFocusEnabled=true \
         --bool config_isDesktopModeSupported=false \
         --bool config_canInternalDisplayHostDesktops=false
+    heads=$work/heads.apk
+fi
+if [ -n "$heads" ]; then
     debugfs -w -R "rm /overlay/SintyHeads.apk" "$(partition vendor)" >/dev/null 2>&1
-    replace product /overlay SintyHeads.apk "$work/heads.apk" u:object_r:system_file:s0 0100644
+    replace product /overlay SintyHeads.apk "$heads" u:object_r:system_file:s0 0100644
     check product
 fi
 

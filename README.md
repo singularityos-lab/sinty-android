@@ -81,11 +81,12 @@ settles both and installs it in the product partition, above the one from
 LineageOS. `sinty-overlay` signs it
 with the key in the file given with `--key`, making one there the first
 time; keep that file private and reuse it, since Android takes an update of
-a preinstalled package only when the same key signs it.
+a preinstalled package only when the same key signs it. `SintyHeads.apk` is
+that overlay already signed; `--heads` installs it without the key.
 
 ```sh
 guest/lineage/adapt.sh IMAGES [--composer COMPOSER] [--tasks TASKS]
-    [--overlay build/sinty-overlay --key KEY]
+    [--overlay build/sinty-overlay --key KEY | --heads SintyHeads.apk]
 guest/lineage/run.sh sinty-virtualization IMAGES DATA
 ```
 

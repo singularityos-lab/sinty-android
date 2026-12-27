@@ -11,4 +11,4 @@ trap 'rm -rf "$work"' EXIT
 start=$(sfdisk -d "$disk" | grep 'name="system_ext"' | sed 's/.*start= *\([0-9]*\).*/\1/')
 debugfs -R "dump /bin/sinty-tasks $work/sinty-tasks" "$disk?offset=$((start * 512))" 2>/dev/null
 [ -s "$work/sinty-tasks" ] || { echo "refresh.sh: $disk has no sinty-tasks" >&2; exit 1; }
-sh "$here/adapt.sh" "$1" --tasks "$work/sinty-tasks"
+sh "$here/adapt.sh" "$1" --tasks "$work/sinty-tasks" --heads "$here/SintyHeads.apk"
