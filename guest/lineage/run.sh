@@ -15,4 +15,4 @@ exec "$monitor" --kernel "$images/kernel" --initrd "$images/initrd.img" \
 androidboot.hardware=virtio androidboot.fstab_suffix=sinty androidboot.boot_devices=any \
 androidboot.gpu=vkms androidboot.graphics=swiftshader androidboot.verifiedbootstate=orange \
 androidboot.hypervisor.version=1 androidboot.hypervisor.vm.supported=1 \
-androidboot.hypervisor.protected_vm.supported=0 androidboot.lcd_density=160 ${GUEST_APPEND:-}" "$@"
+androidboot.hypervisor.protected_vm.supported=0 androidboot.lcd_density=320 ${GUEST_APPEND:-}" "$@"
